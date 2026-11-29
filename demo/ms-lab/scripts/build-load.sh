@@ -60,7 +60,7 @@ ensure_infra() {
   local pairs=(
     "redis:6.2.16-alpine|${DOCKER_MIRROR}/library/redis:6.2.16-alpine"
     "docker.io/jaegertracing/all-in-one:1.57|${DOCKER_MIRROR}/jaegertracing/all-in-one:1.57"
-    "quay.io/prometheus/prometheus:v2.54.1|${DOCKER_MIRROR}/quay.io/prometheus/prometheus:v2.54.1"
+    "quay.io/prometheus/prometheus:v2.54.1|${DOCKER_MIRROR}/prom/prometheus:v2.54.1"
     "grafana/grafana:11.2.0|${DOCKER_MIRROR}/grafana/grafana:11.2.0"
   )
   local item local_tag mirror_tag
@@ -92,7 +92,9 @@ done
 
 # Python 服务：aiops-detector（§12）、ai-governor（§10）、model-service（§9，BentoML + PyTorch CPU）
 # 只构建部分：PY_MODULES="model-service" bash scripts/build-load.sh
+# PY_MODULES=none 跳过全部 Python 模块，和 JAVA_MODULES=none 一样
 PY_MODULES=(${PY_MODULES:-aiops-detector ai-governor model-service})
+[[ "${PY_MODULES[0]:-}" == "none" ]] && PY_MODULES=()
 
 # torch CPU wheel：宿主机直连国内镜像下载（docker build 内部网络常只有百 KB/s），再由 Dockerfile COPY 进去
 TORCH_WHEEL="torch-2.5.1+cpu-cp311-cp311-linux_x86_64.whl"

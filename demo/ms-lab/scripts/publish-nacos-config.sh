@@ -2,7 +2,7 @@
 # 向 Nacos 发布 order-service 池参数（DataId=order-service.yaml，Group=DEFAULT_GROUP）。
 # 用法：MS_LAB_HOST=<节点IP> bash scripts/publish-nacos-config.sh <maxSize> [minIdle]
 set -euo pipefail
-HOST="${MS_LAB_HOST:-103.198.127.21}"
+HOST="${MS_LAB_HOST:-127.0.0.1}"
 MAX_SIZE="${1:?usage: publish-nacos-config.sh <maxSize> [minIdle]}"
 MIN_IDLE="${2:-5}"
 

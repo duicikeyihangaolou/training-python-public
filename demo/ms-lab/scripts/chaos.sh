@@ -5,7 +5,7 @@
 #     延迟超过 bff 读超时 → bff 返回非 null 降级体（§13.2）
 # 无论成功失败都会清零所有注入。
 set -euo pipefail
-HOST="${MS_LAB_HOST:-103.198.127.21}"
+HOST="${MS_LAB_HOST:-127.0.0.1}"
 GW="http://${HOST}:30888"
 MS="${CHAOS_MS:-2000}"
 NS="ms-lab"

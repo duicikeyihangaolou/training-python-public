@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ms-lab 端到端验收（Java 主干 + Python AI）。任一断言失败即非零退出。仅操作 ms-lab 命名空间。
 set -euo pipefail
-HOST="${MS_LAB_HOST:-103.198.127.21}"
+HOST="${MS_LAB_HOST:-127.0.0.1}"
 GW="http://${HOST}:30888"
 NS="ms-lab"
 

@@ -43,12 +43,21 @@ public class AuthHeaderFilter implements GlobalFilter, Ordered {
           : Math.floorMod(userId.hashCode(), 100) < canaryPercent;
       String exp = expHdr != null ? expHdr
           : (Math.floorMod((userId + ":exp").hashCode(), 100) < 50 ? "ranker_v1" : "ranker_v2");
+      String canaryValue = canary ? "true" : "false";
       ServerHttpRequest req = exchange.getRequest().mutate()
           .header("X-User-Id", userId)
-          .header("X-Canary", canary ? "true" : "false")
+          .header("X-Canary", canaryValue)
           .header("X-Experiment", exp)
           .build();
-      return chain.filter(exchange.mutate().request(req).build());
+      ServerWebExchange next = exchange.mutate().request(req).build();
+      // 写进响应，curl -D 打 /api/orders 就能看到。set 覆盖下游同名头，响应里只留一份。
+      next.getResponse().beforeCommit(() -> {
+        HttpHeaders out = next.getResponse().getHeaders();
+        out.set("X-Canary", canaryValue);
+        out.set("X-Experiment", exp);
+        return Mono.empty();
+      });
+      return chain.filter(next);
     } catch (Exception e) {
       exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
       return exchange.getResponse().setComplete();

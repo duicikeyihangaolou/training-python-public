@@ -16,23 +16,53 @@ Docker「镜像/容器」。熟悉 Spring Boot / Redis 或消息队列 / K8s 更
 
 **交付侧重**：架构选型、服务治理、分布式一致性、可观测性、AI 模型服务化落地。
 
+### Demo 介绍
+
+学员机上已经跑着唯一的一套系统，Kubernetes 命名空间 `ms-lab`，大约 14 个 Pod。代码在
+[`../demo/ms-lab/`](../demo/ms-lab/)。它是一个小电商：人来下单，系统先确认用户、再占库存、再记下这笔订单；旁边有一条推荐（“你可能还想看”的商品列表），以及看着这条链路是否出问题的运维服务。
+
+用户只接触网关。浏览器或 curl 打到节点的 `30888`，后面的服务都在集群内部互相调用。
+
+| 服务                             | 它负责什么                                                                                                                                                                                                                                                                                |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gateway`                        | 大门。校验登录令牌（JWT），并给请求盖上灰度头 `X-Canary`、实验头 `X-Experiment`。`canary.percent` 默认是 10：`userId.hashCode()` 对 100 取模，小于 10 就写成 `true`，否则 `false`（[`AuthHeaderFilter`](../demo/ms-lab/gateway/src/main/java/com/mslab/gateway/AuthHeaderFilter.java)）。 |
+| `user-service`                   | 用户。下单前确认这个用户在。                                                                                                                                                                                                                                                              |
+| `inventory-service`              | 库存。按 SKU 预留数量；同一个幂等键来第二次，不再扣。                                                                                                                                                                                                                                     |
+| `order-service`                  | 订单。接住「我要买」之后，用 Feign 去问用户和库存，自己写入订单。库存太慢就返回一份明确的降级结果，不把线程一直占着。                                                                                                                                                                     |
+| `recommend-bff`                  | 推荐的 Java 入口。把请求转给后面的 Python 排序服务；超时或失败时仍返回一份商品列表，并标上已降级。                                                                                                                                                                                        |
+| `recommend` / `recommend-canary` | 两套排序模型，v1 和 v2。网关按用户把大约一成流量分到 canary。                                                                                                                                                                                                                             |
+| `ai-governor`                    | 看着两个排序实例谁更快，并按流量预测该起几个副本。默认只给建议。                                                                                                                                                                                                                          |
+| `aiops-detector`                 | 看着订单成功率、日志和调用链，判断是不是出了故障、故障更像出在哪一个服务。                                                                                                                                                                                                                |
+
+一次下单是：`gateway` → `order-service` → `user-service` 与
+`inventory-service`。一次推荐是：`gateway` → `recommend-bff` → `recommend` 或 `recommend-canary`。
+
+旁边还有基础设施：`nacos` 存 Java 服务的名单和可热更新的配置；`redis`
+存幂等键，以及「订单已创建」这条事件；`jaeger` 看一条请求走过哪些服务；`prometheus` 与 `grafana`
+看指标。Python 的推荐服务不注册到 Nacos，Java 用 Kubernetes 里的服务名调用它们。
+
+Python 排序服务先按热度召回 12 个候选，再给每个打分、按分数从高到低排，越靠前越推荐，最后取前 8
+个。v1 和 v2 权重不同，同一用户两边的顺序可以不同。超时或失败时 `recommend-bff` 不再用这个分数，返回
+`sku-1` 到 `sku-8`（分数为
+0）并标上已降级（[`service.py`](../demo/ms-lab/model-service/service.py)）。
+
+账户管余额、冻结、扣款；流水是账户上的一笔记账，例如「这笔订单冻结了多少」。讲义单体在下单时顺手记下这笔流水。拆开后账户是单独的服务，订单成功要用消息通知它记账，避免订单有了、流水丢了。这套正在跑的
+demo 没有账户 Pod，Redis 里的 `order.created` 只是代替那条通知。
+
+各服务怎么配合、主要接口和目录见 [`../demo/ms-lab/README.md`](../demo/ms-lab/README.md)。
+
 ### 文档怎么用
 
-| 资产                                                                                   | 角色                                                                                                             |
-| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| 本讲义                                                                                 | **教什么**：原理 → 选型 → 配置/代码 → 踩坑 → 实操验收                                                            |
-| 大纲源文件                                                                             | 日程与模块清单（东方瑞通 2 天大纲）                                                                              |
-| [`../demo/ms-lab/`](../demo/ms-lab/)                                                   | **练什么（唯一教学栈）**：K8s `ms-lab`，Java Spring Cloud（§1–§8）+ Python 模型服务 / 智能路由 / AIOps（§9–§12） |
-| [`learning-microservices-in-2-days-lab.md`](./learning-microservices-in-2-days-lab.md) | **实录（统一）**：按大纲 §1→§13 走通，需要 Java 用 Java、需要 Python 用 Python；含命令、实测输出与改造清单       |
+| 资产                                                                                   | 角色                                                                                                                    |
+| -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| 本讲义                                                                                 | **教什么**：原理 → 选型 → 配置/代码 → 踩坑 → 实操验收                                                                   |
+| 大纲源文件                                                                             | 日程与模块清单（东方瑞通 2 天大纲）                                                                                     |
+| [`../demo/ms-lab/`](../demo/ms-lab/)                                                   | **练什么（唯一教学栈）**：K8s `ms-lab`，Java Spring Cloud（§1–§8）+ Python 模型服务 / 智能路由 / AIOps（§9–§12）        |
+| [`learning-microservices-in-2-days-lab.md`](./learning-microservices-in-2-days-lab.md) | **环境与第一天实录**：练习环境搭建，以及 §1–§7 的命令和实测。第二天 §8–§14 的实现、代码和课堂命令在本讲义各节的「演示」 |
 
-> **课堂运行时**：**Kubernetes**（不用 Docker Compose）。讲义本身**无关语言**；上机按统一实录走——
-> **Day 1 与 Day 2 §8 用 Java，Day 2 §9–§12 用 Python**，§13 混合串联——全部在同一个命名空间 `ms-lab`
-> 里（14 个 Pod）。
->
-> **覆盖分级**（三层，勿混用）：① **讲义全覆盖**：大纲每个小节在本文都有对应章节；② **lab
-> 课堂等价**：附录 F 的实操与核心演示有可执行等价物，验收归属见附录 F.1；③ **延展不装**：Seata
-> AT、真实 Kafka/RocketMQ、Milvus、Triton、SkyWalking、ELK 等原厂组件不进默认 `deploy.sh`（BentoML +
-> PyTorch、Prophet 扩缩容已在 lab 上机），仅在讲义中说明。
+> **课堂运行时**：**Kubernetes**。上机命令在各节「演示」。 **Day 1 与 Day 2 §8 用 Java，Day 2 §9–§12
+> 用 Python**，§13 混合串联，全部在同一个命名空间 `ms-lab` 里（14 个 Pod）。环境搭建和第一天 §1–§7
+> 的实录在 [`learning-microservices-in-2-days-lab.md`](./learning-microservices-in-2-days-lab.md)。
 
 ```mermaid
 flowchart TB
@@ -83,40 +113,32 @@ flowchart TB
 
 ### 章节与 2 天路线
 
-| 半天        | 章节                                                                              | 原理（讲授）                                | 实验 / 验收（本机 kind `ms-lab`）              |
-| ----------- | --------------------------------------------------------------------------------- | ------------------------------------------- | ---------------------------------------------- |
-| **D1 上午** | [§1](#一架构演进与微服务设计哲学)–[§3](#三服务发现与配置管理)                     | 演进、拆分、选型；Feign/gRPC/消息；Nacos    | 拆分讨论；Feign/Nacos **现象验收**；热更新演示 |
-| **D1 下午** | [§4](#四网关与安全防线)–[§7](#七可观测性指标链路与日志)                           | Gateway+JWT；Sentinel；Seata/事务消息；观测 | 灰度头；chaos 降级体；Outbox；Jaeger 链路可见  |
-| **D2 上午** | [§8](#八微服务高级模式与云原生部署)–[§10](#十ai-辅助微服务治理智能路由与弹性伸缩) | 幂等/金丝雀；模型热加载；智能路由与伸缩     | 幂等键；10% 金丝雀统计；模型 reload 演示       |
-| **D2 下午** | [§11](#十一智能推荐系统微服务实战)–[§14](#十四课程总结与延展)                     | 推荐链路；AIOps；综合串联                   | A/B 现象；智能告警；故障注入复盘               |
-
-### 半天目标
-
-| 半天    | 目标                                                                             | 选做                              |
-| ------- | -------------------------------------------------------------------------------- | --------------------------------- |
-| D1 上午 | 能画出订单域拆分图；能说明 Feign / Nacos 各解决什么问题；理解 REST/gRPC/消息边界 | 跟做 Feign 调用与连接池热更新命令 |
-| D1 下午 | 能讲清 Gateway+JWT、熔断降级、AT vs 事务消息；能在 Jaeger 指出下单链路           | 跟做灰度头 / chaos 触发降级体     |
-| D2 上午 | 能描述幂等、金丝雀、模型热加载与预测扩容「何时用、踩什么坑」                     | 跟跑金丝雀比例统计、模型 reload   |
-| D2 下午 | 能串通推荐三阶段与 A/B；能解释智能告警与根因入口；能复述端到端自愈路径           | 跟跑 A/B 日志与 `/rca` 验收       |
+| 半天 · 章节                                                                                     | 学完能做到                                                                                                                                                                              | 全员看到                                                                                                                             | 选做跟做                                            |
+| ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
+| **D1 上午** · [§1](#一架构演进与微服务设计哲学)–[§3](#三服务发现与配置管理)                     | 能画出订单域如何拆成订单、库存、用户、账户，并说明这样拆的理由。能说清 Feign 负责服务之间怎么调用，Nacos 负责服务如何被发现、配置如何热更新。能分清 REST、gRPC 和消息各自适合什么场景。 | 一起讨论拆分方案。看到订单通过 Feign 调通下游，并看到 Nacos 上改完配置后，连接池参数热更新生效。                                     | 自己跟做一遍 Feign 调用和连接池热更新命令。         |
+| **D1 下午** · [§4](#四网关与安全防线)–[§7](#七可观测性指标链路与日志)                           | 能讲清网关如何做统一入口和 JWT 校验，熔断与降级如何挡住下游故障，以及 Seata AT 和事务消息各自解决什么一致性问题。能在 Jaeger 里指出一次下单经过了哪些服务。                             | 看到带灰度头的请求打到对应实例。库存被拖慢后，下单返回带错误码的降级结果。Outbox 表里能看到待发送事件。Jaeger 上能点开这条下单链路。 | 自己跟做灰度请求头，或运行 chaos 脚本触发一次降级。 |
+| **D2 上午** · [§8](#八微服务高级模式与云原生部署)–[§10](#十ai-辅助微服务治理智能路由与弹性伸缩) | 能说明幂等键怎样避免重复下单，金丝雀为什么只放一小部分流量，模型怎样热加载而不重启进程，以及预测扩容比「CPU 已经很高再扩」早在哪里。也能说出这些做法各自容易踩的坑。                    | 同一请求重复提交时不会重复落单。大约 10% 的流量进入金丝雀实例。模型 reload 之后版本号变了，Pod 没有重启。                            | 自己统计金丝雀流量比例，并跟做一次模型 reload。     |
+| **D2 下午** · [§11](#十一智能推荐系统微服务实战)–[§14](#十四课程总结与延展)                     | 能把推荐的召回、排序、重排串起来，并说明 A/B 如何分流量。能解释智能告警在看什么，以及 `/rca` 给出的根因入口是什么。能按一次用户访问，复述从下单、推荐、告警到扩容的整条路径。           | 看到 A/B 两组返回的差异，看到告警被触发，并在故障注入之后复盘熔断、路由切换和告警是否一起发生。                                      | 自己查看 A/B 日志，并调用 `/rca` 做一次验收。       |
 
 ### 软硬件预装环境
 
-> **客户自备实验环境。** 逐步安装命令、版本与参数统一见\
-> [`learning-microservices-in-2-days-lab.md` · 练习环境搭建（客户机）](./learning-microservices-in-2-days-lab.md#练习环境搭建客户机)。
+整个实验跑在一套 Kubernetes 集群上。每个微服务是一个独立进程，各自占一个 Pod；Nacos、Redis、Jaeger
+这些配套组件也是单独的 Pod。搭建步骤见
+[`learning-microservices-in-2-days-lab.md` · 练习环境搭建](./learning-microservices-in-2-days-lab.md#练习环境搭建)。
 
-| 角色            | 要求（摘要）                                                           | 说明                                               |
-| --------------- | ---------------------------------------------------------------------- | -------------------------------------------------- |
-| **学员机**      | Linux，或 Windows + **WSL2 Ubuntu**；内存 **≥ 16 GiB**（8 GiB 不稳定） | Docker + **kind** 单节点；Namespace `ms-lab`       |
-| **软件**        | Docker 24+、kind、kubectl 1.29–1.31；`DOCKER_MIRROR` 建议开启          | 应用运行在容器内；本机可不装 JDK/Python            |
-| **IDE（可选）** | VS Code 或 IntelliJ IDEA                                               | 打开 `demo/ms-lab` 看代码，不必本地 Run 全套       |
-| **验收**        | `MS_LAB_HOST=127.0.0.1`（kind 端口映射后）                             | gateway `30888` · grafana `30890` · jaeger `30891` |
+| 角色            | 要求（摘要）                                                                                                | 说明                                                                            |
+| --------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| **学员机**      | Ubuntu 24.04；内存 **≥ 16 GiB**（14 GiB 可跑，8 GiB 不稳）                                                  | KubeClipper 集群 `demo`；Namespace `ms-lab`                                     |
+| **软件**        | 一套 Kubernetes 即可：可以是 Kind 这种在本机 Docker 里启动的实验集群，或者也可以是一台完整安装的 Kubernetes | 本班用 KubeClipper 安装单节点 K8S，运行时是 containerd；Docker 只用来构建镜像。 |
+| **IDE（可选）** | VS Code 等                                                                                                  | 打开 `demo/ms-lab` 看代码，不必本地 Run 全套                                    |
+| **验收**        | `MS_LAB_HOST` = 节点 InternalIP                                                                             | gateway `30888` · grafana `30890` · jaeger `30891`                              |
 
-**学员一键自检（本机 kind）**：
+**学员一键自检**（把 `MS_LAB_HOST` 换成节点内网 IP）：
 
 ```text
-http://127.0.0.1:30888/health     → 期望 200 / ok
-http://127.0.0.1:30890            → Grafana 登录页（admin/admin）
-http://127.0.0.1:30891            → Jaeger UI
+http://${MS_LAB_HOST}:30888/health     → 期望 200 / ok
+http://${MS_LAB_HOST}:30890            → Grafana 登录页（admin/admin）
+http://${MS_LAB_HOST}:30891            → Jaeger UI
 ```
 
 ### 不覆盖内容
@@ -126,14 +148,15 @@ http://127.0.0.1:30891            → Jaeger UI
 - 训练大模型本身（只讲推理服务化与治理）
 - 商业 APM（Dynatrace / New Relic）深度对比
 - 完整 CI/CD 平台搭建（仅给流水线清单思路）
-- 学员本机不用 Docker Compose 替代 K8s（默认路径为 kind 单节点 `ms-lab`）
+- 学员本机不用 Docker Compose，而是用 Kubernetes；应用都放在命名空间 `ms-lab` 里
 
-### 课程特色速览
+### 参考
 
-- **真实踩坑驱动**：10+ 生产反面教材（过度拆分、事务爆炸、雪崩、模型版本混乱等）。
-- **双主线贯穿**：订单微服务改造 + 推荐/异常检测 AI 集成。
-- **轻量化实操**：每模块 5–20 分钟；学员以观察验收点为主，有基础者跟做；其余现场演示 +
-  错误注入复盘。
+1. [Docker 快速入门](https://gitee.com/dev-99cloud/lab-openstack/tree/master/src/docker-quickstart)
+2. [K8S 知识整理](https://gitee.com/dev-99cloud/training-kubernetes/blob/master/doc/class-01-Kubernetes-Administration.md)，[最佳实践](https://gitee.com/duicikeyihangaolou/lab-kubernetes/blob/master/doc/kubernetes-best-practices.md)
+3. [云原生和 Istio 实践](https://gitee.com/duicikeyihangaolou/lab-istio/blob/master/doc/istio-best-practices.md)
+4. [机器学习](https://blog.wuwenxiang.net/Machine-Learning)
+5. [神经网络原理](https://www.3blue1brown.com/lessons/neural-networks)，[PyTorch 小网络](https://docs.pytorch.org/tutorials/beginner/blitz/neural_networks_tutorial.html)，[BentoML 封装](https://docs.bentoml.com/en/latest/get-started/hello-world.html)
 
 [返回总览](#总览)
 
@@ -158,21 +181,25 @@ http://127.0.0.1:30891            → Jaeger UI
 > Azure Architecture Center。许可 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。原图
 > `images/microservices-logical.svg`。
 
+示例：OpenStack 的分布式架构：<https://www.openstack.org/software/>
+
 ### 1.1 从单体到微服务：演进代价与误判案例
 
 #### 为什么单体会「突然」扛不住
 
 典型电商订单单体（单一 Spring Boot 进程）在早期很香：一个仓库、一次部署、本地事务
-`ACID`。压力上来后，瓶颈往往不是「写业务的人不够」，而是：
+`ACID`。压力上来后，瓶颈往往不是「开发业务逻辑的程序员不够」，而是：
 
-| 瓶颈类型      | 表现                               | 单体里为什么难解                                       |
-| ------------- | ---------------------------------- | ------------------------------------------------------ |
-| 连接池/线程池 | 下单接口 P99 飙升，Tomcat 线程打满 | 库存、支付、积分逻辑耦合在同一进程，无法按热点独立扩容 |
-| 数据库锁      | `inventory` 行锁等待、死锁         | 所有域共享一张库甚至一张大表，热点 SKU 锁竞争          |
-| 发布耦合      | 改积分规则也要全量发版             | 回归面大，变更窗口被挤占                               |
-| 故障半径      | 推荐模块 OOM → 下单全挂            | 无隔离边界                                             |
+| 瓶颈类型      | 表现                               | 单体里为什么难解                                                                   |
+| ------------- | ---------------------------------- | ---------------------------------------------------------------------------------- |
+| 连接池/线程池 | 下单接口 P99 飙升，Tomcat 线程打满 | 库存、支付、积分逻辑耦合在同一进程，无法按热点独立扩容                             |
+| 数据库锁      | `inventory` 行锁等待、死锁         | 所有域共享一张库甚至一张大表，热点业务对象状态变更时会反复加锁，后面的请求只能排队 |
+| 发布耦合      | 改积分规则也要全量发版             | 回归面大，变更窗口会很长                                                           |
+| 故障半径      | 推荐模块 OOM → 下单全挂            | 无隔离边界                                                                         |
 
-**判断口诀**：先问「哪个资源先满、哪个变更最频繁、哪个故障最不能连带」。三者指向不同子系统时，再谈拆分。
+**判断口诀**：先问「哪个资源先到瓶颈、哪个变更最频繁、哪个故障最不能连带核心业务一起宕机？」。
+
+三问落到不同模块，就按模块拆：库存服务需要单独扩容，积分服务需要单独发布，推荐服务与下单服务隔开。订单头和明细是同一笔事务，留在订单服务里。
 
 ![单体一次失败的发布会挡住所有团队，微服务中单个服务的失败不阻断其它服务上线](./images/microservices/azure-cicd-monolith-vs-microservices.png)
 
@@ -184,7 +211,7 @@ http://127.0.0.1:30891            → Jaeger UI
 > Azure Architecture Center。许可 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。原图
 > `images/cicd-monolith.png`。
 
-#### 1.1.1 演示：单体订单系统（Spring Boot）的并发瓶颈分析
+#### 1.1.1 方案：单体订单系统（Spring Boot）的并发瓶颈分析
 
 **场景**：`POST /api/orders` 同步完成：校验用户 → 扣库存 → 写订单 → 记账户流水。
 
@@ -206,11 +233,16 @@ public Order createOrder(CreateOrderRequest req) {
 wrk -t4 -c100 -d30s -s create_order.lua http://localhost:8080
 ```
 
+这个压测是单体下单：对 `http://localhost:8080` 打 4 个线程、100 个并发、持续 30 秒，脚本是
+`create_order.lua`。
+
 关注：
 
 1. **应用线程**：`tomcat.threads.busy` 是否逼近 max。
 2. **DB**：`Innodb_row_lock_waits`、慢查询是否集中在 `inventory`。
-3. **火焰图**：CPU 是否耗在 JSON 序列化 / 远程调用假同步（若单体已暗含 HTTP 调用）。
+3. **火焰图**：CPU 是否耗在 JSON 序列化 / 远程调用假同步（若单体已暗含 HTTP
+   调用）。这个不一定出现。行锁等待时线程是堵住的，CPU
+   往往不高。只有序列化很重，或者单体里面还同步调了别的 HTTP，火焰图才会耗在 JSON 或那次调用上。
 
 **课堂结论板**：把「能垂直扩容的」与「必须拆开才能扩的」分开写——例如静态资源与只读商品详情可先缓存；扣库存与下单写路径才是拆分候选。
 
@@ -226,7 +258,7 @@ wrk -t4 -c100 -d30s -s create_order.lua http://localhost:8080
 >   限界上下文」拆；把本可同聚合内强一致的数据拆到分布式事务里。
 > - **补救**：合并回 Order
 >   聚合（头+行+价税同库同事务）；促销计价改为领域服务同进程调用；跨上下文（库存、账户）才用最终一致。
-> - **原则**：微服务个数 ∝ 独立演进速度与团队边界，**不是** ∝ 表的张数。
+> - **原则**：微服务个数 ∝ 独立演进速度与团队边界，**不是** ∝ 表的张数。判断标准见 §1.2。
 
 **演进代价清单**（拆之前必须签字确认）：
 
@@ -251,16 +283,57 @@ wrk -t4 -c100 -d30s -s create_order.lua http://localhost:8080
 
 ### 1.2 微服务拆分方法论
 
+**基本原则**：模块内部高内聚，模块之间低耦合。落到变更上就是：因同一原因、在同一时间修改的放进同一个服务；因不同原因修改的分开。
+
+Chris Richardson 在 _Microservices Patterns_ 第 2 章把下面三条用作拆分指导：
+
+- **单一职责（SRP）**：一个服务只含一小簇强相关功能，内聚、可测、一个小团队拿得下。
+- **共同闭包（CCP）**：一次需求变化只改一个服务。必须锁步发布的一组服务是分布式单体。
+- **低耦合**：只通过 API 暴露能力，实现可以换，调用方不用跟着改。
+
+找边界有两条路，结果常常重合：
+
+- **按业务能力**：企业为了产生价值而做的事，如订单管理、库存管理。能力比「怎么做」稳定，切出来的架构也更稳。
+- **按子域**：一个模型生效的范围叫限界上下文（见 §1.2.1）。同一个词出了边界可以是另一个意思。
+
+拆成独立进程之后还要守住四条：强一致的数据留在同一聚合，不共享库表；依赖不要成环；一次变更不强迫别的服务一起发布；两个服务必须互相活着才能工作，就合成一个。服务要能独立发布、部署、运行和测试，并至少含一项完整业务。个数跟着独立演进速度和团队边界走，不跟着表的张数走。
+
+> Reference:
+>
+> - 高内聚、低耦合：W. P. Stevens, G. J. Myers, L. L. Constantine, “Structured Design,” _IBM Systems
+>   Journal_ 13(2), 1974, pp.
+>   115–139。[doi:10.1147/sj.132.0115](https://doi.org/10.1147/sj.132.0115)。教材本：E. Yourdon, L.
+>   L. Constantine, _Structured Design_, Prentice-Hall, 1979。
+> - 按变更理由放在一起（单一职责、共同闭包）：Robert C. Martin, _Clean Architecture_, Prentice Hall,
+>   2017, ch.
+>   13。作者对单一职责的说明：[The Single Responsibility Principle](https://blog.cleancoder.com/uncle-bob/2014/05/08/SingleReponsibilityPrinciple.html)。
+> - 上面三条指导原则，以及按业务能力 / 按子域：Chris Richardson, _Microservices Patterns_, Manning,
+>   2018, ch.
+>   2。[Decompose by business capability](https://microservices.io/patterns/decomposition/decompose-by-business-capability)、[Decompose by subdomain](https://microservices.io/patterns/decomposition/decompose-by-subdomain)。
+> - 限界上下文；聚合是一致性边界：Eric Evans, _Domain-Driven Design_, Addison-Wesley, 2003。
+> - 数据归服务所有：Martin Fowler, James Lewis,
+>   [“Microservices”](https://martinfowler.com/articles/microservices.html), 2014，其中
+>   Decentralized Data Management、Organized around Business Capabilities。
+> - 依赖无环：Robert C. Martin, _Clean Architecture_, 2017, ch. 14，Acyclic Dependencies Principle。
+> - 独立部署、藏住实现：Sam Newman, _Building Microservices_, 2nd ed., O’Reilly, 2021。
+> - 粒度下界（独立、内聚、完备），以及必须互相可用就合并：周志明，《凤凰架构》，[边界：微服务的粒度](https://icyfenix.cn/methodology/forward-msa/granularity.html)。上界对齐团队：Melvin
+>   E. Conway, [“How Do Committees Invent?”](http://www.melconway.com/Home/Committees_Paper.html),
+>   _Datamation_, April 1968。
+
 #### 1.2.1 领域驱动设计（DDD）的轻量落地：限界上下文与聚合根
 
 课堂只取 DDD 的「能落地的 20%」：
 
-| 概念                          | 一句话                               | 订单场景例子                                           |
-| ----------------------------- | ------------------------------------ | ------------------------------------------------------ |
-| 限界上下文（Bounded Context） | 同一套术语只在边界内成立             | 「订单」上下文里的 User 只是下单人快照，不是 HR 的员工 |
-| 聚合根（Aggregate Root）      | 一致性边界入口，外部只能通过它改内部 | `Order` 根；OrderLine 不对外暴露写接口                 |
-| 领域事件                      | 事实已发生，供他上下文订阅           | `OrderPaid`、`InventoryReserved`                       |
-| 防腐层（ACL）                 | 翻译外部模型，避免污染本域           | 对接支付渠道的状态码映射                               |
+| 概念                          | 一句话                               | 订单场景例子                                                                     |
+| ----------------------------- | ------------------------------------ | -------------------------------------------------------------------------------- |
+| 限界上下文（Bounded Context） | 同一套术语只在边界内成立             | 「订单」上下文里的 User 只是下单人快照，不是 HR 的员工                           |
+| 聚合根（Aggregate Root）      | 一致性边界入口，外部只能通过它改内部 | `Order` 根；OrderLine（订单里的一行商品明细）不对外暴露写接口                    |
+| 领域事件                      | 事实已发生，供其他上下文订阅         | `OrderPaid`（这张订单已经付过款）、`InventoryReserved`（这件商品的库存已经预留） |
+| 防腐层（ACL）                 | 翻译外部模型，避免污染本域           | 对接支付渠道的状态码映射                                                         |
+
+补充：「防腐层」是 Domain-Driven Design 里 Anti-Corruption Layer 的通行译法。支付渠道说
+`TRADE_SUCCESS`，老系统说
+00。这些词若直接写进订单代码，订单就得跟着别人的状态码和字段走，自己的「已支付」反而不干净。中间加一层，只负责把外部说法翻译成本域的说法，外面的模型就腐化不到里面。中文把这层隔离叫做防腐层。
 
 **推荐拆分结果（本课主线）**：
 
@@ -301,7 +374,7 @@ flowchart LR
 | 积分、推荐刷新   | 异步事件            | 可最终一致                       |
 | 账单流水         | 事务消息 / Outbox   | 避免「订单成功、流水丢失」       |
 
-#### 1.2.2 实操：基于订单/库存/用户场景的拆分练习（10 分钟）
+#### 1.2.2 方案：基于订单/库存/用户场景的拆分练习（10 分钟）
 
 **目标**：小组产出一张上下文图 + 「同步/异步」标注。
 
@@ -318,8 +391,7 @@ flowchart LR
 - [ ] Order 聚合边界清晰（头+行同上下文）
 - [ ] 至少 2 个异步事件，且写明消费失败怎么办（重试 / 死信 / 人工）
 
-**点评清单（讲师用）**：有没有按层拆（Controller/Service
-各一服务）？有没有把查询模型强行拆成写服务？
+**点评清单**：有没有按层拆（Controller/Service 各一服务）？有没有把查询模型强行拆成写服务？
 
 ---
 
@@ -385,7 +457,64 @@ flowchart LR
 >   语言栈且平台组编制到位再评估 Mesh。
 > - **选型检查表**：是否有专职平台？是否多语言？是否已有网关/限流不够用？三项两否 → 先不上 Mesh。
 
-**§1 小结**：拆分看限界上下文；技术栈匹配团队能力；Mesh 是能力放大器也是复杂度放大器。
+**§1 小结**：拆分先看高内聚、低耦合，边界用限界上下文；技术栈匹配团队能力；Mesh
+是能力放大器也是复杂度放大器。
+
+**第 1 节课堂**（PPT 第 1–15 页。验收：白板上下文图）
+
+- 镜像是打好的程序和依赖，只读。容器是它跑起来的一个进程。本课一个微服务就是一个容器。容器里听
+  8080，外面用节点上的 `30888` 访问网关。
+- 单体先扛不住的是资源：连接池和线程池、库存行锁、发布耦合、故障半径。三问：哪个资源先到瓶颈，哪个变更最频繁，哪个故障不能把下单一起拖死。
+- 基本原则见上文
+  §1.2：模块内部高内聚，模块之间低耦合。一次变更只打一个服务；强一致的数据留在同一个聚合。按表拆成五个订单服务，一次下单就变成分布式事务。
+- 绞杀者：门面分流，按能力逐块搬。本课边界是用户、订单、库存、账户。查用户用同步；积分和推荐用事件；账单流水用事务消息。
+- Spring Cloud 管进程内治理，Kubernetes 管这些容器怎么跑。Mesh
+  先问三件：有没有专职平台、是不是多语言、现有网关和限流是不是已经不够。有两项不满足，就先不上。
+
+### 演示
+
+投屏一个正在跑的订单服务：
+
+```bash
+kubectl -n ms-lab get pods
+kubectl -n ms-lab get pod -l app=order-service -o jsonpath='{.items[0].spec.containers[0].image}{"\n"}'
+kubectl -n ms-lab get svc gateway
+```
+
+第一行是容器在跑，第二行是它用的镜像。Service 上能看到容器端口 `8080` 映射到节点端口 `30888`。
+
+### 实验
+
+白板约 10 分钟，没有脚本。画出不超过 5 个上下文，订单头和订单行留在同一个聚合，至少标出 2
+个异步事件。
+
+**白板参考**：
+
+```mermaid
+flowchart LR
+  subgraph orderCtx ["订单上下文"]
+    direction TB
+    subgraph agg ["聚合 Order"]
+      direction LR
+      head["订单头"]
+      line["订单行"]
+    end
+  end
+
+  user["用户上下文<br/>注册、登录、地址"]
+  inv["库存上下文<br/>SKU、预留、释放"]
+  acc["账户上下文<br/>余额、冻结、扣款"]
+  rec["推荐"]
+  points["积分"]
+
+  orderCtx -->|"同步 · 查用户"| user
+  orderCtx -->|"同步 · 预留库存"| inv
+  orderCtx -->|"事务消息 · 账单流水"| acc
+  orderCtx -->|OrderCreated| rec
+  orderCtx -->|OrderPaid| points
+```
+
+推荐和积分放在事件订阅一侧。消费失败先重试，再进死信，最后人工处理。
 
 [返回总览](#总览)
 
@@ -419,7 +548,7 @@ public interface InventoryClient {
 }
 ```
 
-#### 2.1.1 演示：声明式 HTTP 客户端的最佳实践（异常处理、超时重试）
+#### 2.1.1 方案：声明式 HTTP 客户端的最佳实践（异常处理、超时重试）
 
 **必须显式配置的三项**：
 
@@ -469,7 +598,7 @@ public class InventoryFallbackFactory implements FallbackFactory<InventoryClient
 3. 透传 `X-Request-Id` / `traceparent`，便于 §7 串联。
 4. 对 4xx 与 5xx 分开度量：4xx 多半是契约/参数，不应熔断成「下游挂了」。
 
-#### 2.1.2 实操：配置 Feign 客户端调用库存服务（10 分钟）
+#### 2.1.2 方案：配置 Feign 客户端调用库存服务（10 分钟）
 
 **目标**：订单服务通过 Feign 调用库存 `reserve`，超时 800ms，失败走 Fallback。
 
@@ -479,7 +608,8 @@ public class InventoryFallbackFactory implements FallbackFactory<InventoryClient
 2. 编写 `InventoryClient` 与 `ReserveRequest` / `ReserveResult` DTO（字段与库存 API 对齐）。
 3. 按上文 YAML 配置 `inventory-service` 的 connect/readTimeout。
 4. 实现 `InventoryFallbackFactory`，失败返回 `rejected`。
-5. 用 Postman/curl 调下单；再 `docker pause` 库存容器，确认走 Fallback 而非线程挂死。
+5. 用 Postman/curl 调下单；再按 §3.1.1 用 `ctr -n k8s.io tasks pause` 冻住库存容器，确认走 Fallback
+   而非线程挂死。
 
 **验收标准**：
 
@@ -490,12 +620,13 @@ public class InventoryFallbackFactory implements FallbackFactory<InventoryClient
 **ms-lab 等价验收**（gateway → order → inventory）：
 
 ```bash
-TOKEN=$(curl -sf -X POST http://103.198.127.21:30888/public/token \
-  -H 'Content-Type: application/json' -d '{"user_id":"u1"}' \
+# MS_LAB_HOST 为节点 InternalIP
+TOKEN=$(curl -sf -X POST "http://${MS_LAB_HOST}:30888/public/token" \
+  -H 'Content-Type: application/json' -d '{"userId":"u1"}' \
   | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
-curl -sf -X POST http://103.198.127.21:30888/api/orders \
+curl -sf -X POST "http://${MS_LAB_HOST}:30888/api/orders" \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"user_id":"u1","sku":"sku-1","qty":1}' | python3 -m json.tool
+  -d '{"userId":"u1","sku":"sku-1","qty":1}' | python3 -m json.tool
 # 期望 ok=true, inventory.code=RESERVED
 ```
 
@@ -521,7 +652,7 @@ curl -sf -X POST http://103.198.127.21:30888/api/orders \
 
 对外公网 API、浏览器直连，仍优先 REST/JSON（或 gRPC-Web，成本更高）。
 
-#### 2.2.1 演示：基于 ProtoBuf 的订单查询服务改造
+#### 2.2.1 方案：基于 ProtoBuf 的订单查询服务改造
 
 ```protobuf
 syntax = "proto3";
@@ -621,7 +752,7 @@ ghz --insecure --proto order.proto --call order.v1.OrderQuery/GetOrder \
 >   与死信队列；对查询侧提供「以订单库状态为准」的短缓存失效。
 > - **预防**：每个事件定义 SLA（如支付状态可见 ≤ 5s）；压测消费速率 ≥ 生产峰值 × 1.5。
 
-#### 2.3.2 演示：Spring Cloud Stream 实现事件驱动架构
+#### 2.3.2 方案：Spring Cloud Stream 实现事件驱动架构
 
 ```yaml
 spring:
@@ -657,6 +788,53 @@ streamBridge.send("orderPaid-out-0", OrderPaidEvent.from(order));
 
 **§2 小结**：同步要管超时与 Fallback；gRPC 赢在内网热点；异步要管 lag、幂等与死信。
 
+**第 2 节课堂**（PPT 第 16–20 页。验收：`code=CREATED`，`inventory.code=RESERVED`）
+
+- [`@PostMapping`](../demo/ms-lab/order-service/src/main/java/com/mslab/order/InventoryClient.java)
+  是对外的
+  URL。[`readTimeout: 800`](../demo/ms-lab/order-service/src/main/resources/application.yml)
+  是最多等 800 毫秒。Feign 接口按这个形状去调库存。响应 JSON 里的 `code`、`ok`
+  就是要看的字段（[`InventoryApplication`](../demo/ms-lab/inventory-service/src/main/java/com/mslab/inventory/InventoryApplication.java)）。
+- REST 适合查询和对外 API，gRPC 适合内网高频和多语言，消息适合削峰和最终一致。gRPC
+  本节只停在这一句。
+- 库存单独设连接超时 200 毫秒、读超时 800 毫秒。失败返回带错误码的对象。查询可以有限重试；扣库存的
+  POST 默认不重试，除非带幂等键。幂等放在第二天 §8.1。
+- 消息传的是已经发生的事实。真正发出去的事件放在第 6 节。
+
+### 演示
+
+参考
+[`InventoryClient`](../demo/ms-lab/order-service/src/main/java/com/mslab/order/InventoryClient.java)
+和那段[超时配置](../demo/ms-lab/order-service/src/main/resources/application.yml)。系统冷启动时，第一次预留大约要
+5 秒，会超过读超时。预热三次再验收。
+
+```bash
+export MS_LAB_HOST=<节点IP>
+for _ in 1 2 3; do
+  kubectl -n ms-lab exec deploy/order-service -- sh -c \
+    'curl -s -m 20 -o /dev/null -X POST -H "Content-Type: application/json" -d "{\"qty\":1}" http://inventory-service:8080/api/inventory/sku-1/reserve' || true
+done
+TOKEN=$(curl -sf -X POST "http://${MS_LAB_HOST}:30888/public/token" \
+  -H 'Content-Type: application/json' -d '{"userId":"u1"}' \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+curl -s -X POST "http://${MS_LAB_HOST}:30888/api/orders" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"userId":"u1","sku":"sku-1","qty":1}'
+```
+
+验收时看下单返回的 JSON。`InventoryClient` 看
+`@PostMapping("/api/inventory/{sku}/reserve")`、路径里的 `sku`、请求体里的 `orderId` 和
+`qty`、请求头 `X-Idempotency-Key`（同一个键来第二次不再扣）。
+
+超时配置看 `connectTimeout: 200` 和 `readTimeout: 800`。
+
+下单成功后看 `ok=true`、`code=CREATED`，以及嵌套的 `inventory.ok=true`、`inventory.code=RESERVED`。
+
+### 实验
+
+学员跑同一条下单。画面上应是 `code=CREATED`，`inventory.code=RESERVED`。库存被拖慢之后的降级留到第 5
+节。
+
 [返回总览](#总览)
 
 ---
@@ -687,7 +865,7 @@ sequenceDiagram
 > Reference: [Nacos Architecture](https://nacos.io/en/docs/architecture/)，Alibaba Nacos。许可
 > [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)。原图文档中的 `nacos_arch.jpg`。
 
-#### 3.1.1 演示：Nacos 服务注册及心跳机制排查（模拟服务假死）
+#### 3.1.1 方案：Nacos 服务注册及心跳机制排查（模拟服务假死）
 
 **健康检查分层**：
 
@@ -709,10 +887,11 @@ sequenceDiagram
 **模拟假死**：
 
 ```bash
-# 线程死锁或 pause 容器：心跳可能仍在，取决于故障模式
-docker pause inventory-service
+# pause 冻住容器内全部线程。心跳发不出去，但 Nacos 要等心跳超时才摘除，短时间内仍可能是 UP
+CID=$(crictl ps -q --name inventory-service)
+ctr -n k8s.io tasks pause "$CID"
 # 观察：Nacos 实例是否仍为 UP；Feign 调用是否超时
-docker unpause inventory-service
+ctr -n k8s.io tasks resume "$CID"
 ```
 
 **排查清单**：
@@ -747,7 +926,7 @@ docker unpause inventory-service
 > [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)。原图文档中的
 > `nacos-logic.jpg`。
 
-#### 3.2.1 配置热更新：Nacos / Apollo 对比演示
+#### 3.2.1 配置热更新：Nacos / Apollo 对比
 
 | 维度         | Nacos           | Apollo                 |
 | ------------ | --------------- | ---------------------- |
@@ -788,7 +967,7 @@ public class PoolProps {
 | 限流阈值、开关、超时、线程池参数（谨慎） | 数据库 URL、账号密码（需重建连接池并验证） |
 | 降级开关、实验流量比例                   | 服务端口、序列化协议                       |
 
-#### 3.2.2 实操：动态切换订单服务的数据库连接池参数（10 分钟）
+#### 3.2.2 方案：动态切换订单服务的数据库连接池参数（10 分钟）
 
 **目标**：在 Nacos 修改 `order.datasource-pool.maxSize`，应用不重启生效，并观察连接数变化。
 
@@ -807,6 +986,51 @@ public class PoolProps {
 - [ ] 故意发一条非法值（如 maxSize=0），有校验拒绝或快速回滚方案
 
 **§3 小结**：发现要能摘除假活；配置热更新要有白名单与校验。
+
+**第 3 节课堂**（PPT 第 21–23 页。验收：`pool.maxSize` 变为 30，Pod 的 `RESTARTS` 不变）
+
+- Namespace `ms-lab` 是 demo 所处的空间。Pod 是一个正在跑的容器。Deployment
+  负责它挂了再拉起来，`RESTARTS` 就是被拉起来的次数。Service 是稳定名字，Pod 地址会变。
+- 查看就三条：`kubectl get pods -n ms-lab`、`kubectl logs`、`kubectl describe pod`。服务挂了，先看是不是
+  `Running`、`RESTARTS` 有没有涨。
+- Nacos 做两件事：实例名单（心跳）和配置热更新（`@RefreshScope`）。心跳只说明进程还在。注册进去的是
+  Java 服务，Python 推荐服务不注册。课堂转发用 Kubernetes 的 Service 名字，用 Nacos
+  控制台看谁在线、改配置。
+- Eureka 自我保护会留下僵尸实例。Apollo 是另一套配置中心。本课用 Nacos。
+
+### 演示
+
+```bash
+kubectl -n ms-lab get pods
+kubectl -n ms-lab logs deploy/order-service --tail=20
+kubectl -n ms-lab describe pod -l app=order-service | head
+```
+
+然后打开 `http://${MS_LAB_HOST}:30848/nacos/`，圈出
+`order-service`、`inventory-service`、`user-service`、`gateway`。
+
+### 实验
+
+在 `/root/ms-lab` 把连接池从 31 改到 30。内容不变时 Nacos 不推送，所以要先发 31 再发 30。
+
+```bash
+cd /root/ms-lab
+MS_LAB_HOST="$MS_LAB_HOST" bash scripts/publish-nacos-config.sh 31
+MS_LAB_HOST="$MS_LAB_HOST" bash scripts/publish-nacos-config.sh 30
+kubectl -n ms-lab port-forward svc/order-service 38081:8080 >/tmp/pf-order.log 2>&1 &
+PF=$!
+for _ in $(seq 1 30); do
+  BODY=$(curl -sf -m 2 http://127.0.0.1:38081/health || true)
+  echo "$BODY"
+  echo "$BODY" | grep -q '"maxSize":30' && break
+  sleep 1
+done
+kill "$PF" 2>/dev/null || true
+wait "$PF" 2>/dev/null || true
+kubectl -n ms-lab get pod -l app=order-service
+```
+
+约 30 秒内 `/health` 的 `pool.maxSize` 变成 30，这个 Pod 的 `RESTARTS` 不变。上午到这里结束。
 
 [返回总览](#总览)
 
@@ -861,7 +1085,7 @@ spring:
             - Path=/api/inventory/**
 ```
 
-#### 4.1.1 演示：路由断言、过滤器链与限流（令牌桶）
+#### 4.1.1 方案：路由断言、过滤器链与限流（令牌桶）
 
 **断言（Predicate）常用**：`Path`、`Method`、`Header`、`Query`、`After`/`Before`（时间窗发布）。
 
@@ -932,7 +1156,7 @@ sequenceDiagram
 > Entra。许可 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。原图
 > `media/v2-oauth2-auth-code-flow/convergence-scenarios-native.svg`。
 
-#### 4.2.1 演示：网关层 JWT 全局校验与透传
+#### 4.2.1 方案：网关层 JWT 全局校验与透传
 
 ```java
 @Component
@@ -977,7 +1201,7 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
 2. Access Token 短过期 + Refresh Token；密钥轮换有计划。
 3. OAuth2 授权码模式给第三方；纯一代 App 可用简化流程，但要防 Token 落盘泄露。
 
-#### 4.2.2 实操：编写自定义过滤器实现灰度发布标识注入（10 分钟）
+#### 4.2.2 方案：编写自定义过滤器实现灰度发布标识注入（10 分钟）
 
 **目标**：按用户 ID 哈希，将约 10% 流量打上 `X-Canary=true`，供下游或路由使用。
 
@@ -996,6 +1220,32 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
 - [ ] 过滤器失败时**默认走稳定版**，不 500
 
 **§4 小结**：网关做薄做扩；JWT 本地验签；灰度标识在边缘注入。
+
+**第 4 节课堂**（PPT 第 24–28 页。验收：不带 token 被拒；响应头有 `X-Canary`）
+
+- 网关做路由、验签、全局限流、灰度头。业务编排留在订单服务里。
+- 令牌桶看三个数：每秒补多少、桶有多大、突发怎么放行。
+- 网关验 JWT。下游只信网关写下的用户头。
+- `X-Canary` 是灰度，`X-Experiment` 是实验。按 `userId`
+  做稳定哈希，同一个人每次进同一边。今天验收灰度头。
+
+### 演示
+
+不带 token 调 `/api/orders`，请求停在网关。再用第 2 节的方式拿 token，带上 `Authorization: Bearer`
+下单。响应头里有 `X-Canary` 和 `X-Experiment`。`u1` 的灰度头应稳定为 `false`。
+
+```bash
+curl -s -D - -o /dev/null -X POST "http://${MS_LAB_HOST}:30888/api/orders" \
+  -H 'Content-Type: application/json' \
+  -d '{"userId":"u1","sku":"sku-1","qty":1}'
+curl -s -D - -o /dev/null -X POST "http://${MS_LAB_HOST}:30888/api/orders" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"userId":"u1","sku":"sku-1","qty":1}'
+```
+
+### 实验
+
+学员自己拿 token 再请求一次，指出这两个头。
 
 [返回总览](#总览)
 
@@ -1032,7 +1282,7 @@ flowchart TD
 > Azure Architecture Center。许可 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。原图
 > `_images/bulkhead-connection-pool.png`。
 
-#### 5.1.1 演示：模拟依赖服务超时导致的线程池耗尽
+#### 5.1.1 方案：模拟依赖服务超时导致的线程池耗尽
 
 ```java
 // 库存服务：故意 sleep 模拟变慢
@@ -1064,7 +1314,7 @@ resilience4j:
 
 ### 5.2 熔断、限流、降级实战
 
-#### Sentinel vs Resilience4j（课堂口径）
+#### Sentinel vs Resilience4j
 
 | 维度     | Sentinel            | Resilience4j              |
 | -------- | ------------------- | ------------------------- |
@@ -1072,7 +1322,7 @@ resilience4j:
 | 生态     | 阿里系、国内资料多  | 与 Spring Boot 微内核友好 |
 | 本课     | **主演示 Sentinel** | 对照舱壁与注解风格        |
 
-#### 5.2.1 演示：Sentinel 动态限流规则与熔断器状态转换
+#### 5.2.1 方案：Sentinel 动态限流规则与熔断器状态转换
 
 熔断器状态：
 
@@ -1135,7 +1385,7 @@ public Order queryOrderFallback(String id, Throwable t) {
 >   null；契约测试覆盖降级路径。
 > - **口诀**：**降级是业务结果，不是「没有结果」。**
 
-#### 5.2.3 实操：为订单查询接口配置慢调用比例熔断（15 分钟）
+#### 5.2.3 方案：为订单查询接口配置慢调用比例熔断（15 分钟）
 
 **目标**：`queryOrder` 在慢调用比例过高时进入 OPEN，返回降级结果；恢复后自动 HALF_OPEN → CLOSED。
 
@@ -1156,11 +1406,35 @@ public Order queryOrderFallback(String id, Throwable t) {
 **ms-lab 等价验收**：
 
 ```bash
-MS_LAB_HOST=103.198.127.21 bash demo/ms-lab/scripts/chaos.sh
-# 出现 {"ok":false,"code":"ORDER_DEGRADED","degraded":true} 即熔断降级生效（非 null）
+cd /root/ms-lab
+MS_LAB_HOST="$MS_LAB_HOST" bash scripts/chaos.sh
+# 出现 {"ok":false,"code":"INVENTORY_UNAVAILABLE","degraded":true} 即降级生效
 ```
 
 **§5 小结**：超时 + 舱壁 + 熔断 + 合法降级体，四件套缺一不可。
+
+**第 5 节课堂**（PPT 第 29–31 页。验收：`"degraded": true`）
+
+- 雪崩链：库存变慢，订单线程堵住，Tomcat 打满，调用方超时后再重试，压力被放大。等了 800
+  毫秒还没回来，就是读超时。
+- 熔断器三态：关闭时计数，打开时快速失败，半开时放少量请求探测。这条链路的主路径是 Feign
+  超时后返回降级体。Sentinel 放在旁边对照。
+- 降级体带 `degraded: true` 和明确错误码。返回 null 会让监控把库存故障看成订单故障。
+
+### 演示
+
+给库存注入 2000 毫秒延迟，连续下单。看到 `"degraded": true` 和 `INVENTORY_UNAVAILABLE`，并且终端打出
+`inventory chaos OK`，就 Ctrl+C。`scripts/chaos.sh`
+后面还有根因分析和推荐服务，那是第二天的内容。退出时脚本会把延迟清掉。
+
+```bash
+cd /root/ms-lab
+MS_LAB_HOST="$MS_LAB_HOST" bash scripts/chaos.sh
+```
+
+### 实验
+
+学员在响应里指出 `degraded` 和 `code`，说明这是库存慢，订单服务还在。跟做的人看投屏上的这 12 笔。
 
 [返回总览](#总览)
 
@@ -1188,7 +1462,7 @@ MS_LAB_HOST=103.198.127.21 bash demo/ms-lab/scripts/chaos.sh
 > Azure Architecture Center。许可 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。原图
 > `_images/saga-overview.png`。
 
-#### 6.1.1 演示：无事务下数据不一致的复现
+#### 6.1.1 方案：无事务下数据不一致的复现
 
 ```text
 1) 写订单成功
@@ -1239,7 +1513,7 @@ MS_LAB_HOST=103.198.127.21 bash demo/ms-lab/scripts/chaos.sh
 > Azure Architecture Center。许可 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。原图
 > `_images/compensating-transaction.svg`。
 
-#### 6.2.1 Seata AT 模式演示：自动回滚的实现与锁竞争问题
+#### 6.2.1 Seata AT 模式方案：自动回滚的实现与锁竞争问题
 
 AT 直觉：业务 SQL 自动记 undo；协调器决定提交或回滚补偿。
 
@@ -1260,7 +1534,7 @@ public Order createOrder(CreateOrderRequest req) {
 
 **课堂态度**：AT 适合演示与部分后台任务；**下单热点路径**更常落到「库存预留状态机 + 事务消息」。
 
-#### 6.2.2 事务消息（RocketMQ）：演示最终一致性方案
+#### 6.2.2 事务消息（RocketMQ）：最终一致性方案
 
 ```mermaid
 sequenceDiagram
@@ -1301,7 +1575,7 @@ Kafka 阵营等价物：**Outbox 表** + Debezium/轮询发布，语义同类。
 >   Cancel；空回滚要落「已取消」标记拒绝迟到的 Try。
 > - **课堂口诀**：分布式补偿不是对称的 try/catch，是**带状态的协议**。
 
-#### 6.2.4 实操：修改订单流程，增加事务消息发送（10 分钟）
+#### 6.2.4 方案：修改订单流程，增加事务消息发送（10 分钟）
 
 **目标**：订单本地提交与 `OrderCreated` 消息要么都成功，要么都失败（半消息或 Outbox）。
 
@@ -1322,6 +1596,27 @@ Kafka 阵营等价物：**Outbox 表** + Debezium/轮询发布，语义同类。
 **§6 小结**：能不分布式事务就不；AT 慎用于热点；事务消息/Outbox 是主路径常客；TCC
 必须防悬挂/空回滚。
 
+**第 6 节课堂**（PPT 第 32–35 页。验收：`XLEN order.created` 至少为 1）
+
+- Redis 是内存里的一张表。今天把它当成消息管道，明天用它登记这张单处理过没有。
+- 消息传的是「订单已经创建」。HTTP 失败时调用方马上知道；消息这边可能是订单已经写下，下游还没听到。
+- 订单和待发送事件写在同一个本地事务里，再投到 Redis Stream `order.created`。
+- 方案对照停在一张表：能同库就同库；Seata AT 是短事务自动回滚；TCC
+  要处理悬挂和空回滚；本课走事务消息。Saga 失败后做补偿。
+
+### 演示
+
+先按第 2 节下一单，再看这条流里有没有事件：
+
+```bash
+kubectl -n ms-lab exec deploy/redis -- redis-cli XLEN order.created
+kubectl -n ms-lab exec deploy/redis -- redis-cli XREVRANGE order.created + - COUNT 1
+```
+
+### 实验
+
+学员确认 `XLEN` 至少是 1，并能说出这条消息是下单时写进去的。杀掉进程之后事件还在。
+
 [返回总览](#总览)
 
 ---
@@ -1340,7 +1635,7 @@ Kafka 阵营等价物：**Outbox 表** + Debezium/轮询发布，语义同类。
 
 ### 7.1 分布式链路追踪（SkyWalking / Jaeger）
 
-#### 7.1.1 演示：跨服务调用链的慢节点定位
+#### 7.1.1 方案：跨服务调用链的慢节点定位
 
 期望看到的调用链：
 
@@ -1395,7 +1690,7 @@ SkyWalking：常通过 Java Agent 自动埋点，课堂对比「零侵入 vs 显
 > [architecture.svg](https://prometheus.io/assets/docs/architecture.svg)；因原 SVG 用 HTML
 > `foreignObject` 标注，Markdown 以图片引用时标签会丢失，此处为同一张图的 PNG 渲染。
 
-#### 7.2.1 演示：自定义业务指标（订单成功率、QPS）大盘监控
+#### 7.2.1 方案：自定义业务指标（订单成功率、QPS）大盘监控
 
 ```java
 Counter ordersTotal = Counter.builder("orders_total")
@@ -1435,7 +1730,7 @@ Grafana 面板建议：
 >   磁盘水位告警与日志轮转强制配置。
 > - **与 Trace 分工**：细节用 TraceId 关联到日志，而不是把一切打进日志。
 
-#### 7.3.2 实操：为订单服务添加一个 Span 并导出到 Jaeger（10 分钟）
+#### 7.3.2 方案：为订单服务添加一个 Span 并导出到 Jaeger（10 分钟）
 
 **目标**：在 Jaeger UI 看到 `order.create` 及子调用 Span。
 
@@ -1455,12 +1750,36 @@ Grafana 面板建议：
 
 **§7 小结**：指标看态势，链路看定位，日志看细节；三者用 TraceId/OrderId 关联。
 
+**第 7 节课堂**（PPT 第 36–38 页。验收：Jaeger 里一条下单链路）
+
+- 三块屏幕：服务打出来的是日志，Grafana 看指标，Jaeger
+  看这一次请求经过谁。指标回答现在健康不健康，链路回答这一次慢在哪，日志回答当时发生了什么。TraceId
+  把三者串起来。
+- 全量日志会把磁盘打满。日志聚合这套环境里不部署，看服务自己的 JSON 日志。
+- 收束：容器里的服务、一次成功下单、配置热更新、网关、降级体、Outbox、一条链路。
+
+### 演示
+
+打开 Jaeger `http://${MS_LAB_HOST}:30891`，点开刚才那次下单，圈出
+`gateway → order-service → inventory-service / user-service`。
+
+再打开 Grafana `http://${MS_LAB_HOST}:30890`（admin / admin）。数据源选 Prometheus，在 Explore
+里看：
+
+```text
+sum by (status) ({__name__=~"orders_total(_total)?"})
+```
+
+### 实验
+
+学员在 Jaeger 里指出这四段。能打开 Grafana 的人确认数据源是 Prometheus。这里没有 ELK。
+
 **第一天收束检查单**：
 
 - [ ] 能画订单上下文拆分图
 - [ ] Feign 超时 + Fallback 非 null
 - [ ] Gateway JWT + 灰度头
-- [ ] Sentinel 慢调用熔断演示过
+- [ ] Sentinel 慢调用熔断
 - [ ] Outbox/事务消息与对账思路清晰
 - [ ] Jaeger 看到 Span
 
@@ -1471,8 +1790,8 @@ Grafana 面板建议：
 ## 第二天 · 上午：微服务高级韧性 + AI 准备工作
 
 **上午目标**：补齐幂等与发布策略；把 AI
-模型变成可版本化、可灰度的微服务；用预测做路由与伸缩。不假设学员训过模型——从「模型当服务」讲起，reload
-/ 金丝雀以演示+验收为主。
+模型变成可版本化、可灰度的微服务；用预测做路由与伸缩。从「模型当服务」讲起，reload /
+金丝雀以演示+验收为主。
 
 ---
 
@@ -1501,11 +1820,11 @@ Grafana 面板建议：
 | 消息消费 | `eventId` 去重表                        |
 | 支付回调 | 支付流水号唯一约束                      |
 
-#### 8.1.1 演示：基于 Redis 的幂等表设计（防止消息重复消费）
+#### 8.1.1 方案：Redis 挡短时重复，数据库唯一键兜底
 
 ```java
 public boolean tryConsume(String eventId, Duration ttl) {
-    // SET key value NX EX
+    // SET key value NX EX。写入时带上 TTL，到期 Redis 删掉这把键。
     Boolean ok = stringRedisTemplate.opsForValue()
         .setIfAbsent("idem:evt:" + eventId, "1", ttl);
     return Boolean.TRUE.equals(ok);
@@ -1513,19 +1832,26 @@ public boolean tryConsume(String eventId, Duration ttl) {
 
 @KafkaListener(topics = "order.paid")
 public void onOrderPaid(OrderPaidEvent evt) {
-    if (!tryConsume(evt.eventId(), Duration.ofDays(7))) {
+    if (!tryConsume(evt.eventId(), Duration.ofHours(1))) {
         log.info("duplicate event {}", evt.eventId());
         return;
     }
-    inventoryService.confirm(evt);
+    try {
+        // event_id 有唯一约束。键过期后同一条再来，插入失败，confirm 不会做第二遍。
+        eventLogRepository.insert(evt.eventId());
+        inventoryService.confirm(evt);
+    } catch (DuplicateKeyException ex) {
+        log.info("duplicate event {}", evt.eventId());
+    }
 }
 ```
 
 **设计要点**：
 
-1. **先占坑再做事**；若业务失败，要有明确策略：删除 key 允许重试，或写入 `FAIL` 状态人工处理。
-2. TTL 覆盖「最大重试窗口」；过短会重复处理，过长占内存。
-3. 仅靠 DB 唯一索引也可；Redis 适合高 QPS 前置过滤。
+1. **先占坑再做事**。写入 Redis 时主动带上 TTL，示例是 1
+   小时，只挡住刚到的重投，少打一次数据库。到期键被删掉。业务失败时删掉这把键，下一次重试才能再写。
+2. 去重记录放在库里：`event_id` 唯一约束。同一条消息无论何时再来，写到这一行都会被拒绝。
+3. Redis 键过期、Redis 本身不可用，结果仍然只发生一次，因为第二道门在数据库。
 
 更稳的状态机：
 
@@ -1564,76 +1890,266 @@ resilience4j.retry:
 
 ### 8.2 蓝绿部署与金丝雀发布
 
-| 策略   | 做法                 | 回滚          | 风险           |
-| ------ | -------------------- | ------------- | -------------- |
-| 蓝绿   | 两套环境切流量       | 瞬时切回      | 资源成本高     |
-| 滚动   | 逐步替换 Pod         | 向前/向后滚动 | 混合版本时间长 |
-| 金丝雀 | 小比例用户先吃新版本 | 切回 0%       | 需指标对比     |
+| 策略   | 做法                                                                                  | 回滚                 | 风险                |
+| ------ | ------------------------------------------------------------------------------------- | -------------------- | ------------------- |
+| 蓝绿   | 两个 Deployment，一个 Service。改 Service 的 `selector`，同一服务名整批指向另一组 Pod | 把 `selector` 切回去 | 两套 Pod 同时占资源 |
+| 滚动   | 逐步替换 Pod                                                                          | 向前/向后滚动        | 混合版本时间长      |
+| 金丝雀 | 小比例用户先吃新版本                                                                  | 切回 0%              | 需指标对比          |
 
 ![网关把同一服务的两个版本 V1 与 V1.1 同时暴露给调用方](./images/microservices/azure-gateway-versions.png)
 
-> **图 25.** 金丝雀和蓝绿都依赖这层分流：网关或 Ingress
-> 决定多少流量进入新版本，而不是让客户端自己挑实例。
+> **图 25.** 蓝绿在 Kubernetes 里改同一个 Service 的
+> `selector`。金丝雀若要按请求比例分，得另有一层路由；本课用的是网关里的用户哈希，不是 Ingress。
 >
 > Reference:
+> [Service](https://kubernetes.io/docs/concepts/services-networking/service/#defining-a-service)，Kubernetes
+> 文档。Service 的 `selector` 决定流量进哪些 Pod。许可
+> [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。 图本身仍来自
 > [Gateway Routing pattern — multiple versions](https://learn.microsoft.com/en-us/azure/architecture/patterns/gateway-routing)，Microsoft
-> Azure Architecture Center。许可 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。原图
-> `_images/gateway-multiple-versions.png`。
+> Azure Architecture Center。
 
-#### 8.2.1 演示：K8s + Ingress 实现流量切分
+#### 8.2.1 方案一：两个 Deployment 共用一个 Service 做蓝绿
 
-```yaml
-# 简化示意：两个 Service + Ingress 权重（实际可用 Gateway API / Nginx canary 注解）
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: recommend-ingress
-  annotations:
-    nginx.ingress.kubernetes.io/canary: "true"
-    nginx.ingress.kubernetes.io/canary-weight: "10"
-spec:
-  rules:
-    - http:
-        paths:
-          - path: /api/recommend
-            pathType: Prefix
-            backend:
-              service:
-                name: recommend-canary
-                port:
-                  number: 80
-```
+两套 Pod 各由一个 Deployment 管，标签不同，例如 `version=blue` 和 `version=green`。集群里只有一个
+Service。它的 `selector` 带上 `version=blue` 时，只有蓝组 Pod 进 Endpoints；改成
+`version=green`，同一服务名整批切到绿组。回滚就是把 `selector` 改回去。两组 Pod
+同时在跑，所以占两份资源。
 
-稳定版 Ingress 不带 canary 注解；金丝雀带 `canary-weight: "10"` → 约 10% 流量。
+按副本数把新旧 Pod 放进同一个 Service（`selector` 不区分版本），流量大约跟着 Pod 个数走。
 
-也可沿用 §4.2.2 的 `X-Canary` 头做「按用户」而非「随机比例」切流，利于 A/B（§11.3）。
+#### 8.2.2 方案二：Ingress 按权重切
 
-#### 8.2.2 实操：为推荐服务配置 10% 金丝雀流量（15 分钟）
+两套 Deployment 各带自己的 Service。稳定版一份 Ingress，金丝雀再一份，加上
+`nginx.ingress.kubernetes.io/canary: "true"` 和 `canary-weight`。`canary-weight: "10"` 大约把 10%
+的请求随机送进金丝雀。文档见
+[Canary 注解](https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations/#canary)
+和 [示例](https://kubernetes.github.io/ingress-nginx/examples/canary/)。Ingress NGINX 已于 2026 年 3
+月停止维护（[退役说明](https://kubernetes.io/blog/2026/01/29/ingress-nginx-statement/)）。
 
-**目标**：`recommend-service` v2 以 10% 流量上线；错误率升高可一键回 0。
+#### 8.2.3 方案三：网关按用户哈希切 10%
 
-**步骤**：
-
-1. 部署 `recommend:stable` 与 `recommend:canary` 两套 Deployment/Service。
-2. 配置 Ingress canary-weight=10（或服务网格/Gateway 等价物）。
-3. 压测或脚本发 200 请求，统计打到 canary 的比例（靠响应头 `X-Version=canary`）。
-4. 观察 Grafana：canary 与 stable 的错误率、P95。
-5. 将 weight 改为 0，确认回滚。
-
-**验收标准**：
-
-- [ ] 流量比例在 8%–12% 附近（统计波动可接受）
-- [ ] 响应头能区分版本
-- [ ] 回滚操作 < 1 分钟生效
-
-**ms-lab 等价验收**（gateway 按用户哈希切 `recommend-canary`）：
-
-```bash
-MS_LAB_HOST=103.198.127.21 bash demo/ms-lab/scripts/smoke-e2e.sh
-# 输出含 canary=11/100（约 10%）；响应头 X-Version=v1|v2
-```
+[`AuthHeaderFilter`](../demo/ms-lab/gateway/src/main/java/com/mslab/gateway/AuthHeaderFilter.java)
+按 `userId` 哈希写
+`X-Canary`，[`recommend-bff`](../demo/ms-lab/recommend-bff/src/main/java/com/mslab/recommend/RecommendBffApplication.java)
+据此选择 `recommend` 或 `recommend-canary`。`u1` 到 `u100` 的一次结果是 `canary=13/100`。命令在第 8
+节课堂演示里。
 
 **§8 小结**：重试有预算；幂等有状态；发布有比例与回滚。
+
+**第 8 节课堂**（PPT 第 39–42 页。验收：同一键第二次 `DUPLICATE`；推荐响应头 `X-Canary=true` 在
+3–20/100）
+
+- 超时以后请求可能没到、已经做完，或还在做。重试把不确定变成至少一次，所以写操作要能再执行一次，效果只发生一次。
+- 库存用 Redis
+  [`setIfAbsent`](../demo/ms-lab/inventory-service/src/main/java/com/mslab/inventory/InventoryApplication.java)（`SETNX`），键是
+  `idem:evt:` 加上 `X-Idempotency-Key`，代码里 TTL 写成
+  `Duration.ofDays(7)`。当场第二次请求时键还在，所以是 `DUPLICATE`，`remaining` 不变；演示本身用 1
+  小时也够。消息消费的写法见 §8.1.1：写入时 TTL 用 1
+  小时，长期去重靠数据库唯一键。每次演示换一把新键。不要从网关连续下两单：[`OrderController`](../demo/ms-lab/order-service/src/main/java/com/mslab/order/OrderController.java)
+  每次生成新订单号，并拿它当预留键，会扣两次。
+- 重试只放在一层，间隔要拉大。熔断打开时停止重试。没有幂等键的 POST 不重试。第 41
+  页只讲，没有对应代码。
+- 蓝绿是两个 Deployment 共用一个 Service，改 `selector` 整批切换。滚动是逐个换
+  Pod。金丝雀是先放一小部分。第 42 页的 Ingress 权重是方案，本课不部署。
+- 本课约 10% 由
+  [`AuthHeaderFilter`](../demo/ms-lab/gateway/src/main/java/com/mslab/gateway/AuthHeaderFilter.java)
+  按 `userId` 哈希决定，并在 `beforeCommit` 里把 `X-Canary`、`X-Experiment` 写回响应。`curl -D` 打
+  `/api/orders` 和 `/api/recommend` 都能看到这两个头，它们排在 `Content-Type` 和 `Date`
+  后面。订单服务不读它们。按 `X-Canary` 选实例的是
+  [`recommend-bff`](../demo/ms-lab/recommend-bff/src/main/java/com/mslab/recommend/RecommendBffApplication.java)：`true`
+  调 `recommend-canary`，响应头 `X-Version` 为 `v2`；`false` 调稳定版，`X-Version` 为 `v1`。`u1` 是
+  `false`，`u10` 是 `true`。
+
+### 演示
+
+先对库存打两次同一键。从 `order-service` 里直接打 `inventory-service`，SKU 用
+`sku-3`，`qty=1`。外层双引号让操作机先把 `${KEY}` 代进去。
+
+```bash
+export MS_LAB_HOST=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+echo "$MS_LAB_HOST"
+KEY="demo-$(date +%s)"
+echo "$KEY"
+echo first
+kubectl -n ms-lab exec deploy/order-service -- sh -c \
+  "curl -s -m 20 -X POST -H 'Content-Type: application/json' -H 'X-Idempotency-Key: ${KEY}' -d '{\"orderId\":\"O-demo\",\"qty\":1}' http://inventory-service:8080/api/inventory/sku-3/reserve" \
+| python3 -m json.tool
+echo second
+kubectl -n ms-lab exec deploy/order-service -- sh -c \
+  "curl -s -m 20 -X POST -H 'Content-Type: application/json' -H 'X-Idempotency-Key: ${KEY}' -d '{\"orderId\":\"O-demo\",\"qty\":1}' http://inventory-service:8080/api/inventory/sku-3/reserve" \
+| python3 -m json.tool
+```
+
+第二次是 `DUPLICATE`，两次 `remaining` 相同。`remaining` 从当时的库存减 1。一次实测：
+
+```text
+first
+{
+    "remaining": 97,
+    "message": "",
+    "ok": true,
+    "code": "RESERVED"
+}
+second
+{
+    "ok": true,
+    "code": "DUPLICATE",
+    "remaining": 97
+}
+```
+
+后面几节用这三下做基线。`u10` 的 token 要单独拿，JWT 的 subject 是 `u10`。
+
+| 用户 | 路径                 | 请求                                    | 响应头                                                        | 正文里和金丝雀有关的字段                                         |
+| ---- | -------------------- | --------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------- |
+| u1   | `POST /api/orders`   | `{"userId":"u1","sku":"sku-1","qty":1}` | `X-Canary: false`，`X-Experiment: ranker_v2`                  | 无。`code=CREATED`，`inventory.code=RESERVED`，`pool.maxSize=30` |
+| u1   | `GET /api/recommend` | 只带 `Authorization`                    | `X-Canary: false`，`X-Experiment: ranker_v2`，`X-Version: v1` | `canary=false`，`model_version=v1`，首位 `sku-2` / `0.887`       |
+| u10  | `GET /api/recommend` | 只带 `Authorization`                    | `X-Canary: true`，`X-Experiment: ranker_v2`，`X-Version: v2`  | `canary=true`，`model_version=v2`，首位 `sku-2` / `0.9029`       |
+
+先拿 `u1` 的 token，用 `curl -D` 看下单响应头。`X-Canary` 和 `X-Experiment` 在响应头的后半段，正文看
+`code`、`inventory`、`pool`。
+
+```bash
+TOKEN=$(curl -sf -X POST "http://${MS_LAB_HOST}:30888/public/token" \
+  -H 'Content-Type: application/json' -d '{"userId":"u1"}' \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+curl -sS -D - -o /tmp/u1-order.json -X POST "http://${MS_LAB_HOST}:30888/api/orders" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"userId":"u1","sku":"sku-1","qty":1}'
+python3 -m json.tool /tmp/u1-order.json
+```
+
+```text
+HTTP/1.1 200 OK
+transfer-encoding: chunked
+Content-Type: application/json
+Date: <响应生成时间>
+X-Canary: false
+X-Experiment: ranker_v2
+```
+
+```json
+{
+    "orderId": "Od4fed8ec7694",
+    "ok": true,
+    "code": "CREATED",
+    "inventory": {
+        "remaining": 487,
+        "message": "",
+        "ok": true,
+        "code": "RESERVED"
+    },
+    "amountCents": 1000,
+    "pool": {
+        "minIdle": 5,
+        "maxSize": 30
+    }
+}
+```
+
+`orderId` 和 `remaining` 每次不同。再看 `u1`、`u10` 的推荐。
+
+```bash
+curl -sS -D - -o /tmp/u1-rec.json "http://${MS_LAB_HOST}:30888/api/recommend" \
+  -H "Authorization: Bearer $TOKEN"
+python3 -m json.tool /tmp/u1-rec.json
+T10=$(curl -sf -X POST "http://${MS_LAB_HOST}:30888/public/token" \
+  -H 'Content-Type: application/json' -d '{"userId":"u10"}' \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+curl -sS -D - -o /tmp/u10-rec.json "http://${MS_LAB_HOST}:30888/api/recommend" \
+  -H "Authorization: Bearer $T10"
+python3 -m json.tool /tmp/u10-rec.json
+```
+
+`u1` 的响应头里，`X-Version: v1` 在前，`X-Canary: false` 和 `X-Experiment: ranker_v2` 在 `Date`
+后面。正文：
+
+```json
+{
+    "user_id": "u1",
+    "experiment": "ranker_v2",
+    "model_version": "v1",
+    "model_sha": "96a667538d2c",
+    "canary": false,
+    "items": [
+        { "sku": "sku-2", "score": 0.887 },
+        { "sku": "sku-4", "score": 0.8427 },
+        { "sku": "sku-1", "score": 0.8388 },
+        { "sku": "sku-3", "score": 0.8017 },
+        { "sku": "sku-6", "score": 0.794 },
+        { "sku": "sku-5", "score": 0.7933 },
+        { "sku": "sku-7", "score": 0.7187 },
+        { "sku": "sku-10", "score": 0.655 }
+    ]
+}
+```
+
+`u10` 的响应头里，`X-Version: v2` 在前，`X-Canary: true` 和 `X-Experiment: ranker_v2` 在 `Date`
+后面。正文：
+
+```json
+{
+    "user_id": "u10",
+    "experiment": "ranker_v2",
+    "model_version": "v2",
+    "model_sha": "96a667538d2c",
+    "canary": true,
+    "items": [
+        { "sku": "sku-2", "score": 0.9029 },
+        { "sku": "sku-1", "score": 0.8988 },
+        { "sku": "sku-4", "score": 0.8181 },
+        { "sku": "sku-3", "score": 0.7806 },
+        { "sku": "sku-5", "score": 0.7424 },
+        { "sku": "sku-6", "score": 0.717 },
+        { "sku": "sku-8", "score": 0.7043 },
+        { "sku": "sku-7", "score": 0.6951 }
+    ]
+}
+```
+
+最后数 `u1` 到 `u100`。每个人先 `POST /public/token`，正文 `{"userId":"uN"}`，再
+`GET /api/recommend`，只统计响应头。
+
+```bash
+MS_LAB_HOST="$MS_LAB_HOST" python3 - <<'PY'
+import json, os, urllib.request
+gw = f"http://{os.environ['MS_LAB_HOST']}:30888"
+canary = 0
+counts = {}
+versions = {}
+for i in range(1, 101):
+    tok = json.load(urllib.request.urlopen(urllib.request.Request(
+        gw + "/public/token",
+        data=json.dumps({"userId": f"u{i}"}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    ), timeout=15))["access_token"]
+    req = urllib.request.Request(gw + "/api/recommend", headers={"Authorization": f"Bearer {tok}"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        if resp.headers.get("X-Canary") == "true":
+            canary += 1
+        exp = resp.headers.get("X-Experiment", "unknown")
+        counts[exp] = counts.get(exp, 0) + 1
+        ver = resp.headers.get("X-Version", "unknown")
+        versions[ver] = versions.get(ver, 0) + 1
+print(f"canary={canary}/100 experiments={counts} versions={versions}")
+PY
+```
+
+一次实测：
+
+```text
+canary=13/100 experiments={'ranker_v2': 51, 'ranker_v1': 49} versions={'v1': 87, 'v2': 13}
+```
+
+验收看第二次 `code=DUPLICATE`，并且两次 `remaining` 一样。`X-Canary=true` 在 3–20 之间，两桶
+`X-Experiment` 各不少于 35。`versions` 里的 v2 个数等于 `canary`。两桶各是哪些人，留到第 11 节。
+
+### 实验
+
+学员指出第二次响应里的 `DUPLICATE`，并说出两次 `remaining` 相同。再指出 `u1` 的 `X-Version` 是
+`v1`、`u10` 的是 `v2`。跟做的人在自己的云主机上跑同一条预留，并各打一次这两个人的推荐。金丝雀那 100
+次看投屏。
 
 [返回总览](#总览)
 
@@ -1641,17 +2157,224 @@ MS_LAB_HOST=103.198.127.21 bash demo/ms-lab/scripts/smoke-e2e.sh
 
 ## 九、AI 模型服务化基础（模型即服务）
 
+### 9.0 基础补全
+
+#### 9.0.1 机器学习
+
+参考：[机器学习](https://blog.wuwenxiang.net/Machine-Learning)
+
+#### 9.0.2 神经网络原理
+
+参考
+[神经网络原理](https://www.3blue1brown.com/lessons/neural-networks)。本课的排序网络就是这一讲里的小网络：3
+个特征进 8 个神经元，再汇成 1 个分数。
+
+![Ranker：3 个输入神经元连到 8 个 Tanh 神经元，再汇成 1 个分数](./images/microservices/ranker-network.png)
+
+> **图 26.** 左列 `x1`–`x3` 是 3 个特征，中间 `h1`–`h8` 是隐藏层，右列 `y`
+> 是分数。每一条线是一个权重：3×8 再加 8 条。
+
+`x1`、`x2`、`x3` 是一件商品的三个数，都落在 0 到 1
+附近。[`features_for`](../demo/ms-lab/model-service/service.py) 里：`x1` 是热度，`x2` 是「这个用户 +
+这件商品」的稳定哈希，`x3` 是它在候选名单里的位置。`u1` 看 `sku-2` 时，三个数是
+`1.0`、`0.707`、`0.0833`。热度最高的一档是 `1.0`；`0.707` 是哈希落在 0 和 1 之间的那个位置；`0.0833`
+是 12 个候选里的第 2 个，`1/12`。
+
+每个隐藏神经元先做加权和，再过 Tanh：
+
+```text
+z_j = b_j + w_j1·x1 + w_j2·x2 + w_j3·x3
+h_j = tanh(z_j)
+```
+
+`w` 是图上从 `x` 连到这个 `h` 的三条线，`b` 是这个神经元自己的偏移。`h1` 到 `h8` 用各自的 `w` 和
+`b`，所以同一个 `x` 会得到 8 个不同的数，每个都在 −1 和 1 之间。以现在这份 `ranker_v2` 的 `h1`
+为例，`w = (0.1615, −0.0824, −0.1591)`，`b = 0.2448`：
+
+```text
+z1 = 0.2448 + 0.1615×1.0 + (−0.0824)×0.707 + (−0.1591)×0.0833 = 0.3348
+h1 = tanh(0.3348) = 0.3228
+```
+
+同一件商品的八个隐藏值是 `0.3228, 0.4232, 0.8209, 0.4358, −0.5993, −0.4379, 0.5636, −0.3976`。
+
+`y` 是这件商品的排序分数，把八个 `h` 再加权求和：
+
+```text
+y = b + w1·h1 + w2·h2 + … + w8·h8
+```
+
+这份权重算出 `y = 0.887`，就是推荐结果里 `sku-2` 的分数。分数更高的排在前面。
+
+每个输入先乘自己的权重，加进同一个神经元。Tanh 把这个和压到 −1 和 1 之间，这是激活：
+
+```text
+tanh(x) = (eˣ − e⁻ˣ) / (eˣ + e⁻ˣ)
+```
+
+下一层再用同样的办法汇成一个分数。训练看分数和目标差多少，这个差叫损失；沿损失变小的方向改权重。
+
+#### 9.0.3 神经网络构建、训练和推理
+
+参考：[PyTorch 小网络](https://docs.pytorch.org/tutorials/beginner/blitz/neural_networks_tutorial.html)。课堂上的网络就是
+[`Ranker`](../demo/ms-lab/model-service/ranker.py)。`forward` 就是推理：吃进形状 `(N, 3)`
+的特征，吐出 N 个分数。
+
+```python
+class Ranker(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        # Sequential：按书写顺序串成一条管道，上一层的输出整份交给下一层
+        # Linear(3, 8)：3 个特征到 8 个神经元，每条连线一个权重，每个神经元一个偏移
+        # Tanh()：8 个加权和各自压进 −1 到 1
+        # Linear(8, 1)：8 个隐藏值再汇成 1 个分数
+        self.net = nn.Sequential(nn.Linear(3, 8), nn.Tanh(), nn.Linear(8, 1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # x 形状 (N, 3)：N 件商品，每件 3 个特征。返回 N 个分数
+        # self.net(x) 按上面三层算出 (N, 1)；squeeze(-1) 收成 (N,)
+        return self.net(x).squeeze(-1)
+```
+
+[`train`](../demo/ms-lab/model-service/train.py) 先随机抽出 512 条特征 `x`，每条是图里的
+`x1`、`x2`、`x3`。`0.8/0.15/0.05` 不是网络那 24 条线上的权重，而是造标准答案的配方：
+
+```text
+y = 0.8·x1 + 0.15·x2 + 0.05·x3
+```
+
+`y` 才是这条样本该得的分数。`ranker_v2` 更看重第一个特征：热度占 0.8，哈希占 0.15，名单位置占
+0.05。`ranker_v1` 是另一套配方，`0.5/0.3/0.2`。`Ranker` 要学的是自己的权重和偏移，让 `forward`
+算出来的分数接近这个 `y`。训完后线上只用学到的 `Ranker`，不再用这组配方。两套配方各存一个
+`.pt`，所以换 `X-Experiment`
+时首位分数会变。每一轮四步对上图里的环：清掉旧梯度，算损失，把梯度传回每个权重和偏移，再用 Adam
+改它们。
+
+Adam 是改这些数的算法，写在 `torch.optim.Adam` 里。`loss.backward()`
+只算出每个权重和偏移该往哪边动；`opt.step()` 才按这个方向改数值。`lr=0.02`
+是每一步迈多远。它会记住最近几步的梯度有多大：梯度又大又稳，步子就收着走；梯度很小或左右摇摆，就按这个参数自己的尺度来。
+
+```python
+def train(name: str, seed: int, steps: int) -> Ranker:
+    torch.manual_seed(seed)  # 固定随机起点，同一种子得到同一份权重
+    w = torch.tensor(TARGETS[name], dtype=torch.float32)  # 造 y 的配方；ranker_v2 是 0.8/0.15/0.05
+    x = torch.rand(512, FEATURES)  # 512 条样本，每条 3 个特征
+    y = x @ w  # 目标分数：特征按这组权重加权求和
+    model = Ranker()
+    opt = torch.optim.Adam(model.parameters(), lr=0.02)  # 要改的就是全部权重和偏移
+    loss_fn = nn.MSELoss()
+    for _ in range(steps):
+        opt.zero_grad()
+        loss = loss_fn(model(x), y)  # 模型分数和目标差多少
+        loss.backward()
+        opt.step()
+    model.eval()
+    return model
+```
+
+```mermaid
+flowchart LR
+  fwd["forward 算出分数"] --> mse["MSELoss"]
+  mse --> back["backward"]
+  back --> adam["Adam.step 改权重"]
+  adam --> fwd
+```
+
+训练是在改权重和偏移，让输出靠近样本、损失变小。改的方向不是随机抽的。每一轮先用当前权重算出分数，再和样本里的目标比，得到损失。`backward`
+算出每个权重、每个偏移该往哪边动、动多少，损失才会下降。`Adam.step`
+就按这个方向改一小步。随机的是起点和样本：权重一开始是随机的，课堂里的输入特征 `x` 也是 `torch.rand`
+抽的。种子固定之后，同一次训练可以重现。真正改权重的那一步跟着梯度走。
+
+损失函数把模型分数 `ŷ` 和目标 `y` 收成一个数，这个数越大，这批评分离标准答案越远。本课的 `MSELoss`
+是均方误差：512 条样本各自算
+`(ŷ − y)²`，再取平均。平方让正负偏差都变成正数，差得越多这一项涨得越快；平均是把整批合成一个数。
+
+在 `recommend` 容器里用这份 `Ranker` 做 40 步，只留在内存里：
+
+```bash
+kubectl -n ms-lab exec -i deploy/recommend -c recommend -- python - << 'PY'
+import torch
+from torch import nn
+from ranker import FEATURES, Ranker
+
+torch.manual_seed(42)
+w = torch.tensor([0.8, 0.15, 0.05])
+x = torch.rand(512, FEATURES)
+y = x @ w
+model = Ranker()
+opt = torch.optim.Adam(model.parameters(), lr=0.02)
+loss_fn = nn.MSELoss()
+first = None
+for _ in range(40):
+    opt.zero_grad()
+    pred = model(x)
+    loss = loss_fn(pred, y)
+    if first is None:
+        first = float(loss.item())
+    loss.backward()
+    opt.step()
+model.eval()
+with torch.no_grad():
+    score = float(model(x[:1]).item())
+print(f"steps=40 first_mse={first:.6f} final_mse={loss.item():.6f} one_score={score:.4f}")
+PY
+```
+
+一次实测：`first_mse=0.329841`，`final_mse=0.004812`，一条样本的分数 `one_score=0.7385`。损失从 0.33
+降到 0.005，就是上面那个环转了 40 圈。
+
+`one_score` 只是第一条的 `ŷ`，`final_mse` 才是当时这 512 条的损失。`loss.backward()`
+对的就是这个平均数。
+
+#### 9.0.4 神经网络的服务封装
+
+参考
+[BentoML 封装](https://docs.bentoml.com/en/latest/get-started/hello-world.html)。[`service.py`](../demo/ms-lab/model-service/service.py)
+用 `@bentoml.service` 管进程，业务路由挂在 FastAPI 上。请求来了，已经载进内存的 `Ranker` 做一次
+`forward`。
+
+```mermaid
+flowchart LR
+  pt["ranker_v2.pt"] --> load["load_ranker"]
+  load --> mem["进程里的 Ranker"]
+  http["GET /api/recommend"] --> mem
+  mem --> items["items 里的分数"]
+```
+
+```python
+@bentoml.service(name="model_service", traffic={"timeout": 30})
+@bentoml.asgi_app(api, path="/")
+class ModelService:
+    """BentoML 负责进程管理、/metrics、/healthz、/readyz；业务路由由挂载的 FastAPI 提供。"""
+```
+
+```python
+with torch.no_grad():
+    scores = entry["model"](feats).tolist()
+```
+
+`entry["model"]` 就是 `load_ranker` 从 `/models/ranker_v2.pt` 读出来的那个对象。`feats` 仍是 3
+列，和 §9.0.2 的三个特征是同一件事。
+
+```bash
+kubectl -n ms-lab exec deploy/ai-governor -- python -c \
+  "import httpx,json; print(json.dumps(httpx.get('http://recommend:8080/api/recommend', headers={'X-User-Id':'u1','X-Experiment':'ranker_v2'}, timeout=10).json(), indent=2))"
+```
+
+一次实测：`model_sha=96a667538d2c`，首位 `sku-2` / `0.887`。这是进程里那份训过 400
+步的权重，不是上一节内存里只训了 40 步的那一份。
+
 ### 9.1 AI 模型集成面临的挑战
 
 把「notebook 里的 .pt 文件」变成「微服务」会撞上：
 
-| 挑战         | 说明                         | 工程对策                                |
-| ------------ | ---------------------------- | --------------------------------------- |
-| 版本管理     | 特征、预处理、权重必须同版本 | 模型包 = 代码 + 权重 + 配置；语义化版本 |
-| GPU 调度     | 卡少且贵；碎片化             | Triton 模型仓库、按优先级队列、CPU 回退 |
-| 延迟 vs 吞吐 | 单条延迟 vs batch 吞吐       | 动态 batching；在线/近线拆分            |
-| 依赖漂移     | CUDA、tokenizer、数值库      | 冻结镜像；训练推理同镜像族              |
-| 隔离         | 模型 OOM 不影响订单          | 独立 Deployment；独立限流               |
+| 挑战         | 说明                         | 工程对策                                           |
+| ------------ | ---------------------------- | -------------------------------------------------- |
+| 版本管理     | 特征、预处理、权重必须同版本 | 模型包 = 代码 + 权重 + 配置；语义化版本            |
+| GPU 调度     | 卡少且贵；碎片化             | Triton 模型仓库、Hami 切片、按优先级队列、CPU 回退 |
+| 延迟 vs 吞吐 | 单条延迟 vs batch 吞吐       | 动态 batching；在线/近线拆分                       |
+| 依赖漂移     | CUDA、tokenizer、数值库      | 冻结镜像；训练推理同镜像族                         |
+| 隔离         | 模型 OOM 不影响订单          | 独立 Deployment；独立限流                          |
 
 #### 9.1.1 版本管理、GPU 资源调度、推理延迟 vs 吞吐取舍
 
@@ -1683,11 +2406,26 @@ resources:
 > - **补救**：一份预处理代码进模型包；镜像 digest 钉死；上线前影子流量对比分数分布；监控 CTR/业务
 >   KPI 与模型版本标签联动告警。
 
+**Tokenizer**
+把文本切成模型认识的编号。训练用的切法和推理用的不是同一版，同一个句子会变成另一串编号，后面的权重就算对，分数也是另一个。
+
+**normalize** 在进网络之前缩放特征，常见是
+`(x − 训练集均值) / 训练集标准差`。推理必须用训练时记下的那组均值和标准差。它改的是
+`x1`、`x2`、`x3`。Tanh 在网络里面，作用在加权和上。漏了 normalize，是特征尺度变了，不是少了一层
+Tanh。本课的热度、哈希和名单位置在 `features_for` 里已经落在 0 到 1 附近。
+
+**AUC**
+是离线排序指标。随机抽一个「该排前面的」和一个「该排后面的」，模型给前者打分更高的比例。越接近 1
+越好，0.5 等于瞎猜。它只说明在那份离线数据上排序看起来不错。
+
+**CTR** 是线上点击率：点击次数除以曝光次数。用户真的点了才算。分数分布一变，点击会掉，AUC
+仍可以很高。
+
 ---
 
 ### 9.2 模型热加载与灰度发布
 
-#### 9.2.1 演示：使用 BentoML / Triton 封装 PyTorch 推荐模型为 gRPC 服务
+#### 9.2.1 方案：使用 BentoML / Triton 封装 PyTorch 推荐模型为 gRPC 服务
 
 **BentoML 概念示例**：
 
@@ -1710,7 +2448,7 @@ class RankService:
 **Triton**：多框架模型仓库、动态 batch、HTTP/gRPC
 齐备；适合多模型共卡。课堂可用其一做主演示，另一做对比。
 
-#### 9.2.2 演示：模型版本切换（v1→v2）且无中断
+#### 9.2.2 方案：模型版本切换（v1→v2）且无中断
 
 策略：
 
@@ -1731,7 +2469,7 @@ curl -X POST localhost:8000/v2/repository/models/ranker/load
 
 ### 9.3 异步推理模式
 
-#### 9.3.1 演示：Kafka + 推理 Worker 处理批量特征（双 11 场景仿真）
+#### 9.3.1 方案：Kafka + 推理 Worker 处理批量特征（双 11 场景仿真）
 
 适用：特征预计算、候选集打分、非用户同步等待的路径。
 
@@ -1745,12 +2483,16 @@ flowchart LR
 ```
 
 ```python
-# Worker 伪代码
+# Worker 伪代码。本课没有这段实现。
+# poll：最多取 64 条；不满就再等 50 毫秒，到点用已经取到的去算
 for batch in consumer.poll_batches(max_records=64, timeout_ms=50):
-    scores = model.rank([f.payload for f in batch])
+    scores = model.rank([f.payload for f in batch])  # 这一批特征一起打分
+    # user_id → 分数一次写入 Redis。在线推荐之后只读这里
     redis.mset({f.user_id: s for f, s in zip(batch, scores)})
-    consumer.commit()
+    consumer.commit()  # 写完缓存再提交位置。还没写进 Redis 就提交，这批分数会丢
 ```
+
+Worker 从 Kafka 攒一批，算完分数写入 Redis，再告诉 Kafka 这批已经处理过。在线接口只读这份缓存。
 
 **双 11 仿真要点**：
 
@@ -1760,6 +2502,84 @@ for batch in consumer.poll_batches(max_records=64, timeout_ms=50):
 
 **§9 小结**：模型包原子化；热加载/金丝雀保无中断；能异步就别占在线 SLA。
 
+**第 9 节课堂**（PPT 第 43–45 页。验收：reload 后 `model_sha` 变了，Pod 的 `RESTARTS` 不变）
+
+- `.pt` 是权重。推理服务是把它载进内存、听着端口的进程。本课是 CPU 上的小网络，没有 GPU。
+- [`Ranker`](../demo/ms-lab/model-service/ranker.py) 是 3 个特征到 8 再到 1 个分数，`load_ranker` 用
+  `weights_only=True`。[`train.py`](../demo/ms-lab/model-service/train.py) 里 `ranker_v1` 拟合
+  `0.5/0.3/0.2`，`ranker_v2` 拟合 `0.8/0.15/0.05`；先写临时文件再 `replace`。`--seed`
+  用来做出另一版权重。[`ModelRegistry.load`](../demo/ms-lab/model-service/service.py) 算出 `sha`
+  后换掉内存里的对象，`/admin/reload-model` 不重启进程。`generation` 每次成功加载加 1。
+- [`k8s/30-apps.yaml`](../demo/ms-lab/k8s/30-apps.yaml) 里，`recommend` 和 `recommend-canary`
+  用同一镜像，`MODEL_VERSION` 分别是 `v1` 和 `v2`。initContainer 把镜像里的 `/app/models/*.pt` 拷到
+  emptyDir `/models`，进程从 `/models` 读。热加载只换这个目录里的文件，容器继续跑。金丝雀是另起一套
+  Pod，热加载是同一进程换权重。
+- 和 Java 之间的契约是 `GET /api/recommend`。请求头 `X-User-Id`、`X-Canary`、`X-Experiment`。正文有
+  `user_id`、`experiment`、`model_version`、`model_sha`、`canary`、`items`。响应头有
+  `X-Version`、`X-Experiment`。
+- 训练和推理各写一套预处理，离线指标好看，线上效果会掉。本课预处理写在 `model-service` 里。
+- 用户正在等的推荐要短延迟。第 45 页的 Kafka Worker 和 Triton 不部署，不打开代码。`service.py`
+  同时还挂着 `/health`、`/chaos/latency`。
+
+### 演示
+
+参考
+[`ranker.py`](../demo/ms-lab/model-service/ranker.py)、[`train.py`](../demo/ms-lab/model-service/train.py)、[`service.py`](../demo/ms-lab/model-service/service.py)。先看两个
+Pod 都是 `Running`，记下 `recommend` 的 `restartCount`。请求打到稳定版 `recommend:8080`，头是
+`X-User-Id: u1`、`X-Experiment: ranker_v2`。`model_version` 仍是这套 Deployment 的 `v1`，变的是
+`ranker_v2.pt` 的 `model_sha` 和分数。
+
+```bash
+kubectl -n ms-lab get pod -l 'app in (recommend,recommend-canary)'
+kubectl -n ms-lab get pod -l app=recommend \
+  -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}{"\n"}'
+kubectl -n ms-lab exec deploy/ai-governor -- python -c \
+  "import httpx,json; print(json.dumps(httpx.get('http://recommend:8080/api/recommend', headers={'X-User-Id':'u1','X-Experiment':'ranker_v2'}, timeout=10).json(), indent=4))"
+```
+
+加载前 `restartCount=0`。正文与上一节 `u1` 的推荐相同：`model_sha=96a667538d2c`，首位 `sku-2` /
+`0.887`。
+
+用种子 7 重训再加载。`train.py` 的参数是 `--out /models --names ranker_v2 --seed 7`，默认
+`--steps 400`。
+
+```bash
+kubectl -n ms-lab exec deploy/recommend -c recommend -- \
+  python /app/train.py --out /models --names ranker_v2 --seed 7
+kubectl -n ms-lab exec deploy/ai-governor -- python -c \
+  "import httpx,json; print(json.dumps(httpx.post('http://recommend:8080/admin/reload-model', json={'name':'ranker_v2'}, timeout=10).json(), indent=4))"
+kubectl -n ms-lab exec deploy/ai-governor -- python -c \
+  "import httpx,json; print(json.dumps(httpx.get('http://recommend:8080/api/recommend', headers={'X-User-Id':'u1','X-Experiment':'ranker_v2'}, timeout=10).json(), indent=4))"
+```
+
+一次实测：`final_mse=0.000143`，reload 返回 `sha=fb0c684a30e9`、`generation=6`。推荐正文里
+`model_sha` 变成这个值，首位仍是 `sku-2`，分数变为 `0.8956`。`generation` 随已经加载过的次数加 1。
+
+演示完用种子 42 训回去并加载，下午的 `ranker_v2` 分数才回到 `0.887`。然后再查一次
+`restartCount`，并再打一次推荐。
+
+```bash
+kubectl -n ms-lab exec deploy/recommend -c recommend -- \
+  python /app/train.py --out /models --names ranker_v2 --seed 42
+kubectl -n ms-lab exec deploy/ai-governor -- python -c \
+  "import httpx,json; print(json.dumps(httpx.post('http://recommend:8080/admin/reload-model', json={'name':'ranker_v2'}, timeout=10).json(), indent=4))"
+kubectl -n ms-lab get pod -l app=recommend \
+  -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}{"\n"}'
+kubectl -n ms-lab exec deploy/ai-governor -- python -c \
+  "import httpx,json; print(json.dumps(httpx.get('http://recommend:8080/api/recommend', headers={'X-User-Id':'u1','X-Experiment':'ranker_v2'}, timeout=10).json(), indent=4))"
+```
+
+一次实测：`final_mse=0.000093`，`sha` 回到 `96a667538d2c`，`generation` 变成 `7`，首位分数回到
+`0.887`，`restartCount` 仍是 `0`。
+
+验收：reload 后 `model_sha` 和分数都变，恢复种子 42 后回到原来的 `sha` 和分数，Pod 的 `RESTARTS`
+不变。
+
+### 实验
+
+学员指出 reload 前后的 `model_sha`，并确认这个 Pod 的 `RESTARTS` 没有增加。种子改回 42
+之后，首位分数回到 `0.887`。
+
 [返回总览](#总览)
 
 ---
@@ -1768,7 +2588,7 @@ for batch in consumer.poll_batches(max_records=64, timeout_ms=50):
 
 ### 10.1 基于实时预测的智能路由
 
-#### 10.1.1 演示：使用简单线性模型预测下游服务延迟，动态路由到最优实例
+#### 10.1.1 方案：使用简单线性模型预测下游服务延迟，动态路由到最优实例
 
 思路：对每个实例维护近期特征 → 预测下一窗口 RT → 网关/客户端选 RT 更优且健康的实例。
 
@@ -1807,7 +2627,7 @@ def pick(instances):
 
 ### 10.2 AI 驱动的弹性伸缩
 
-#### 10.2.1 演示：Prometheus 指标 + 时序预测（Prophet）提前扩缩容 Pod
+#### 10.2.1 方案：Prometheus 指标 + 时序预测（Prophet）提前扩缩容 Pod
 
 反应式 HPA：CPU 高了再扩 → 总是慢半拍。
 
@@ -1827,6 +2647,40 @@ desired_replicas = math.ceil(next_peak / qps_per_pod * safety_factor)
 # 调用 K8s API 调整 Deployment replicas 或写 CRD
 ```
 
+`qps_series` 不是 Prometheus 里的指标名。课堂上喂给 Prophet
+的，是网关请求计数器算出来的每秒请求数，查询写在
+[`ai-governor/app.py`](../demo/ms-lab/ai-governor/app.py)：
+
+```text
+sum(rate(http_server_requests_seconds_count{job="gateway"}[1m]))
+```
+
+`http_server_requests_seconds_count` 是累计次数。`rate(...[1m])` 取最近 1 分钟的每秒增量，`sum`
+把网关各接口加在一起。这一个数是某一时刻的 QPS；把过去一段时间的这些点排起来，就是上面的
+`timestamps` 和 `qps_series`。
+
+Prometheus 页面是 `http://${MS_LAB_HOST}:30892/graph`。把这行贴进查询框，Table 看当前值，Graph
+看曲线。同一条查询：
+
+```bash
+curl -G "http://${MS_LAB_HOST}:30892/api/v1/query" \
+  --data-urlencode 'query=sum(rate(http_server_requests_seconds_count{job="gateway"}[1m]))'
+```
+
+要看一段历史，和 `/scale` 一样走 `query_range`。下面是最近 15 分钟、每 15 秒一个点：
+
+```bash
+END=$(date +%s)
+START=$((END - 15 * 60))
+curl -G "http://${MS_LAB_HOST}:30892/api/v1/query_range" \
+  --data-urlencode 'query=sum(rate(http_server_requests_seconds_count{job="gateway"}[1m]))' \
+  --data-urlencode "start=${START}" \
+  --data-urlencode "end=${END}" \
+  --data-urlencode 'step=15'
+```
+
+返回的 `values` 里，每个元素是 `[时间戳, QPS]`。Prophet 把时间戳放进 `ds`，把 QPS 放进 `y`。
+
 **注意**：
 
 1. 预测失败时回退到 CPU/QPS HPA。
@@ -1834,6 +2688,126 @@ desired_replicas = math.ceil(next_peak / qps_per_pod * safety_factor)
 3. GPU 池与 CPU 池分开预测（见 §13.3.2）。
 
 **§10 小结**：智能路由/伸缩是「增强」，不是「替代」经典治理。
+
+**第 10 节课堂**（PPT 第 46–47 页。验收：canary 变慢后 `best` 为 `recommend`；`engine` 为
+`prophet`）
+
+- [`route`](../demo/ms-lab/ai-governor/app.py) 的候选是
+  `ROUTE_CANDIDATES=recommend:8080,recommend-canary:8080`。每个实例取
+  `rate(recommend_latency_seconds_sum)/rate(..._count)`，用直线外推
+  `horizon_s=30`，在有预测值的实例里选 `predicted_ms`
+  更小的那个。一个预测值都没有时，用名单里的第一个。
+- 这是优化。熔断和超时仍负责挡住故障。预测可以很自信却选到更慢的实例，这时退回按请求头路由。`recommend-bff`
+  的 `SMART_ROUTING` 默认关着，这一节保持关闭。
+- [`scale`](../demo/ms-lab/ai-governor/app.py) 调 `prophet_forecast`。查询是
+  `sum(rate(http_server_requests_seconds_count{job="gateway"}[1m]))`。`QPS_PER_REPLICA=5`，`HEADROOM=1.2`。`APPLY`
+  默认 false，`apply_replicas` 不会被调用，响应里 `applied` 为 false。样本少于 3 个时 `engine` 是
+  `no-data`。Prophet 抛错时 `engine` 是 `linear-fallback`。
+- 缩容要慢，扩容可以快。本课没有 GPU 池。
+
+### 演示
+
+`SMART_ROUTING` 与 `APPLY` 保持关闭。先给 `recommend-canary` 加 300 毫秒，向两个实例打 45 秒，再看
+`/route`。`best` 应为 `recommend`，金丝雀的 `predicted_ms` 更高。看完立刻把延迟清成
+0，后面的金丝雀用户才不会变慢。然后再看 `/scale`。第一次调用 Prophet 可能要几十秒。
+
+```bash
+kubectl -n ms-lab exec deploy/ai-governor -- python -c \
+  "import httpx,json; print(json.dumps(httpx.post('http://recommend-canary:8080/chaos/latency', json={'ms': 300}, timeout=5).json(), indent=4))"
+kubectl -n ms-lab exec -i deploy/ai-governor -- python - 45 <<'PY'
+import sys, time, httpx
+end = time.time() + float(sys.argv[1])
+n = 0
+with httpx.Client(timeout=5.0) as c:
+    while time.time() < end:
+        for base in ("http://recommend:8080", "http://recommend-canary:8080"):
+            try:
+                c.get(base + "/api/recommend", headers={"X-User-Id": f"u{n % 50}", "X-Experiment": "ranker_v1"})
+            except Exception:
+                pass
+        n += 1
+        time.sleep(0.1)
+print("driven", n)
+PY
+kubectl -n ms-lab exec deploy/ai-governor -- python -c \
+  "import httpx,json; print(json.dumps(httpx.get('http://127.0.0.1:8080/route', timeout=10).json(), indent=4))"
+kubectl -n ms-lab exec deploy/ai-governor -- python -c \
+  "import httpx,json; print(json.dumps(httpx.post('http://recommend-canary:8080/chaos/latency', json={'ms': 0}, timeout=5).json(), indent=4))"
+```
+
+一次实测：`driven 111`，`best` 为 `recommend`。`samples` 和斜率每次不同。金丝雀的 `last_ms` 约
+301，`predicted_ms` 明显高于稳定版。
+
+```json
+{
+    "service": "recommend",
+    "best": "recommend",
+    "reason": "min predicted latency",
+    "candidates": [
+        {
+            "instance": "recommend:8080",
+            "name": "recommend",
+            "samples": 8,
+            "last_ms": 0.53,
+            "slope_ms_per_min": 0.059,
+            "predicted_ms": 0.59
+        },
+        {
+            "instance": "recommend-canary:8080",
+            "name": "recommend-canary",
+            "samples": 7,
+            "last_ms": 301.48,
+            "slope_ms_per_min": 294.451,
+            "predicted_ms": 523.95
+        }
+    ],
+    "horizon_s": 30
+}
+```
+
+延迟清掉之后，先对网关打 6 次 `GET /api/recommend`（带 `u1` 的 token），再问副本建议。查询参数
+`minutes=15`、`step_s=15`。
+
+```bash
+TOKEN=$(curl -sf -X POST "http://${MS_LAB_HOST}:30888/public/token" \
+  -H 'Content-Type: application/json' -d '{"userId":"u1"}' \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+for _ in 1 2 3 4 5 6; do
+  curl -s -o /dev/null "http://${MS_LAB_HOST}:30888/api/recommend" -H "Authorization: Bearer $TOKEN"
+done
+kubectl -n ms-lab exec deploy/ai-governor -- python -c \
+  "import httpx,json; print(json.dumps(httpx.get('http://127.0.0.1:8080/scale', params={'minutes':15,'step_s':15}, timeout=120).json(), indent=4))"
+```
+
+一次实测：
+
+```json
+{
+    "target": "recommend",
+    "engine": "prophet",
+    "history_points": 61,
+    "query": "sum(rate(http_server_requests_seconds_count{job="gateway"}[1m]))",
+    "last_qps": 0.4,
+    "forecast_peak_qps": 2.281,
+    "qps_per_replica": 5.0,
+    "headroom": 1.2,
+    "recommended_replicas": 1,
+    "current_replicas": 1,
+    "applied": false
+}
+```
+
+验收：`best` 为 `recommend`，且金丝雀的 `predicted_ms` 更高；`engine` 为 `prophet`，`applied` 为
+false，建议副本不少于 1。`last_qps` 和 `forecast_peak_qps` 每次不同。若 `engine` 是
+`no-data`，再打几下推荐，等十几秒重试。
+
+> **踩坑**：`prophet==1.1.6` 搭配 `cmdstanpy` 1.3.x 会报
+> `'Prophet' object has no attribute 'stan_backend'`。[`ai-governor/requirements.txt`](../demo/ms-lab/ai-governor/requirements.txt)
+> 把 `cmdstanpy` 固定为 `1.2.5`。
+
+### 实验
+
+学员在 `/route` 的两个候选里指出谁更慢，并说出这只是建议：`applied` 为 false，副本数没有被改掉。
 
 [返回总览](#总览)
 
@@ -1871,7 +2845,7 @@ flowchart LR
 
 **多路召回合并**：热榜 + 向量相似 + 个性化 CF；每路配额，合并去重。
 
-#### 11.1.2 演示：召回服务（Milvus 向量检索）与排序服务（ONNX 模型）调用链
+#### 11.1.2 方案：召回服务（Milvus 向量检索）与排序服务（ONNX 模型）调用链
 
 ```python
 # 召回：向量近邻
@@ -1900,7 +2874,7 @@ ranked = sorted(zip(candidate_ids, scores), key=lambda x: -x[1])
 
 ### 11.2 性能与缓存优化
 
-#### 11.2.1 演示：Redis 缓存特征向量 + Caffeine 本地热点缓存
+#### 11.2.1 方案：Redis 缓存特征向量 + Caffeine 本地热点缓存
 
 多层缓存：
 
@@ -1931,7 +2905,7 @@ LoadingCache<String, float[]> localEmb = Caffeine.newBuilder()
 
 ### 11.3 A/B 测试框架集成
 
-#### 11.3.1 演示：在网关层基于用户 ID 分流，对比推荐模型 v1/v2 的 CTR
+#### 11.3.1 方案：在网关层基于用户 ID 分流，对比推荐模型 v1/v2 的 CTR
 
 分流要**稳定**：同一用户始终进同一桶，否则污染实验。
 
@@ -1947,7 +2921,7 @@ exchange.getRequest().mutate().header("X-Experiment", exp).build();
 ctr = clicks{exp="ranker_v2"} / impressions{exp="ranker_v2"}
 ```
 
-#### 11.3.2 实操：为推荐服务增加一个实验层并输出分流日志（20 分钟）
+#### 11.3.2 方案：为推荐服务增加一个实验层并输出分流日志（20 分钟）
 
 **目标**：推荐链路打印 `userId, experiment, modelVersion, itemIds`；可用日志统计粗 CTR。
 
@@ -1967,6 +2941,118 @@ ctr = clicks{exp="ranker_v2"} / impressions{exp="ranker_v2"}
 
 **§11 小结**：三阶段解耦；缓存带版本；实验要稳定分桶。
 
+**第 11 节课堂**（PPT 第 48–51 页。验收：两个实验的首位分数不同；同一用户的实验号不变）
+
+- 第 48 页是下午的章节页，本节一起翻过去。这一节只讲一件事：`X-Canary` 选 Deployment，`X-Experiment`
+  选权重。
+
+| 维度     | 头                           | 决定什么                                                                                     |
+| -------- | ---------------------------- | -------------------------------------------------------------------------------------------- |
+| 金丝雀   | `X-Canary` / `MODEL_VERSION` | 请求进入哪套 Deployment。`true` 进 `recommend-canary`，响应头 `X-Version` 为 `v2`            |
+| A/B 实验 | `X-Experiment`               | 排序配方 `ranker_v1` 或 `ranker_v2`，对应两个 `.pt`。分数跟着变，请求仍进原来那套 Deployment |
+
+- [`recall`](../demo/ms-lab/model-service/service.py) 按热度取 12
+  个，[`features_for`](../demo/ms-lab/model-service/service.py) 用 `crc32`
+  做特征，[`rearrange`](../demo/ms-lab/model-service/service.py) 留下 8 个。三行日志共用
+  `request_id`，结束再打一行 `ab_split`。`kubectl logs` 里看到的是 BentoML
+  访问日志：`GET /api/recommend` 返回 200。三阶段是否跑通，看响应里的 `experiment`、`model_sha` 和
+  `items[0]`。
+- 第 49–50 页的 Milvus、ONNX、Caffeine 和 Redis 特征缓存不部署。缓存键要带模型版本。大量不存在的 id
+  会打到模型上，空结果短时间缓存，超限退回热榜。
+- 分桶哈希第 8 节已经在
+  [`AuthHeaderFilter`](../demo/ms-lab/gateway/src/main/java/com/mslab/gateway/AuthHeaderFilter.java)
+  里看过。同一个 `userId` 每次进同一边。实验和发布可以共用切流办法，两者解决的问题不同。
+- [`recommend-bff`](../demo/ms-lab/recommend-bff/src/main/java/com/mslab/recommend/RecommendBffApplication.java)
+  把请求转发给 Python：连接超时 300 毫秒、读超时 1000 毫秒。超时或异常时
+  [`fallbackBody`](../demo/ms-lab/recommend-bff/src/main/java/com/mslab/recommend/RecommendBffApplication.java)
+  返回 `sku-1` 到 `sku-8`、`score` 为 0、`degraded:true`、`model_version:"fallback"`，响应头
+  `X-Degraded: true`。降级体的验收留到第 13 节。
+
+### 演示
+
+午休后新开终端，先再 export 一次节点地址，再拿 `u1` 的 token。两次都固定 `X-Canary: false`，只改
+`X-Experiment`。两次的 `items[0].score` 应不同，`model_version` 都仍是 `v1`。第 9 节若没把种子改回
+42，`ranker_v2` 的 `model_sha` 和分数会对不上。
+
+```bash
+export MS_LAB_HOST=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+TOKEN=$(curl -sf -X POST "http://${MS_LAB_HOST}:30888/public/token" \
+  -H 'Content-Type: application/json' -d '{"userId":"u1"}' \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+curl -s "http://${MS_LAB_HOST}:30888/api/recommend" \
+  -H "Authorization: Bearer $TOKEN" -H 'X-Canary: false' -H 'X-Experiment: ranker_v1' \
+| python3 -m json.tool
+curl -s "http://${MS_LAB_HOST}:30888/api/recommend" \
+  -H "Authorization: Bearer $TOKEN" -H 'X-Canary: false' -H 'X-Experiment: ranker_v2' \
+| python3 -m json.tool
+```
+
+`ranker_v1`：`model_sha=adeedd926a3f`，首位 `sku-6` / `0.7515`。
+
+```json
+{
+    "user_id": "u1",
+    "experiment": "ranker_v1",
+    "model_version": "v1",
+    "model_sha": "adeedd926a3f",
+    "canary": false,
+    "items": [
+        { "sku": "sku-6", "score": 0.7515 },
+        { "sku": "sku-4", "score": 0.7348 },
+        { "sku": "sku-2", "score": 0.7157 },
+        { "sku": "sku-10", "score": 0.7155 },
+        { "sku": "sku-5", "score": 0.6889 },
+        { "sku": "sku-11", "score": 0.6777 },
+        { "sku": "sku-7", "score": 0.6556 },
+        { "sku": "sku-3", "score": 0.5895 }
+    ]
+}
+```
+
+`ranker_v2`：`model_sha=96a667538d2c`，首位 `sku-2` / `0.887`。这就是第 8 节 `u1` 不带头时的那一份。
+
+```json
+{
+    "user_id": "u1",
+    "experiment": "ranker_v2",
+    "model_version": "v1",
+    "model_sha": "96a667538d2c",
+    "canary": false,
+    "items": [
+        { "sku": "sku-2", "score": 0.887 },
+        { "sku": "sku-4", "score": 0.8427 },
+        { "sku": "sku-1", "score": 0.8388 },
+        { "sku": "sku-3", "score": 0.8017 },
+        { "sku": "sku-6", "score": 0.794 },
+        { "sku": "sku-5", "score": 0.7933 },
+        { "sku": "sku-7", "score": 0.7187 },
+        { "sku": "sku-10", "score": 0.655 }
+    ]
+}
+```
+
+再去掉实验头，连打两次。两次响应头相同：
+
+```bash
+curl -s -D - -o /dev/null "http://${MS_LAB_HOST}:30888/api/recommend" \
+  -H "Authorization: Bearer $TOKEN" | grep -i -E 'X-Canary|X-Experiment|X-Version'
+curl -s -D - -o /dev/null "http://${MS_LAB_HOST}:30888/api/recommend" \
+  -H "Authorization: Bearer $TOKEN" | grep -i -E 'X-Canary|X-Experiment|X-Version'
+```
+
+```text
+X-Version: v1
+X-Canary: false
+X-Experiment: ranker_v2
+```
+
+验收：两次 `items[0].score` 不同。`u1` 不带实验头时，两次的 `X-Experiment` 都是 `ranker_v2`。第 8 节
+`u1..u100` 的两桶各不少于 35。
+
+### 实验
+
+学员指出两个首位分数，并说出这是实验头换了权重，人仍停在稳定版。再指出去掉实验头之后，两次实验号相同。
+
 [返回总览](#总览)
 
 ---
@@ -1975,7 +3061,7 @@ ctr = clicks{exp="ranker_v2"} / impressions{exp="ranker_v2"}
 
 ### 12.1 基于日志的异常检测
 
-#### 12.1.1 演示：使用 Fluentd + 隔离森林算法实时检测异常日志模式
+#### 12.1.1 方案：使用 Fluentd + 隔离森林算法实时检测异常日志模式
 
 流水线：
 
@@ -2009,7 +3095,7 @@ pred = clf.predict(X_live)  # -1 异常
 
 ### 12.2 指标异常检测与告警收敛
 
-#### 12.2.1 演示：Prometheus 指标 + 时序异常检测（3-sigma 自适应、STL 分解）
+#### 12.2.1 方案：Prometheus 指标 + 时序异常检测（3-sigma 自适应、STL 分解）
 
 **3-sigma 自适应**：对滑动窗口算 μ、σ，超出 μ±kσ 告警；夜间 σ 更小，阈值应随窗口变。
 
@@ -2024,7 +3110,7 @@ if abs(resid[-1]) > threshold_adaptive:
 
 告警收敛：同一根因窗口合并；抑制 flapping；相关告警归并到「变更/依赖」故事线。
 
-#### 12.2.2 实操：为订单成功率指标配置智能告警（减少夜间误报）（15 分钟）
+#### 12.2.2 方案：为订单成功率指标配置智能告警（减少夜间误报）（15 分钟）
 
 **目标**：白天/夜间使用不同基线或 STL 残差阈值；人为注入成功率下降时仍能告警。
 
@@ -2046,7 +3132,7 @@ if abs(resid[-1]) > threshold_adaptive:
 
 ### 12.3 关联根因分析（基于调用链）
 
-#### 12.3.1 演示：当订单错误率飙升，自动关联 Trace 并定位到故障服务
+#### 12.3.1 方案：当订单错误率飙升，自动关联 Trace 并定位到故障服务
 
 算法直觉：
 
@@ -2076,6 +3162,86 @@ order.create ERROR 40%
 >   **补救**：用变更事件、部署版本作协变量；人工反馈。
 
 **§12 小结**：检测要控误报；根因要靠 Trace+指标+变更，AI 给候选不给真理。
+
+**第 12 节课堂**（PPT 第 52–54 页。验收：STL 尖峰落在第 40 点；日志突发窗口被标出）
+
+- 这一节用合成数据验收。真实调用链的第一名放到第 13 节。
+- [`log_anomalies`](../demo/ms-lab/aiops-detector/anomaly.py) 先把数字和 id
+  换成占位，再按窗口喂给隔离森林。误报太多，值班的人会把通知关掉。Fluentd 不部署。
+- [`loop`](../demo/ms-lab/aiops-detector/app.py) 里白天成功率低于 0.99 告警，北京时间 0 点到 7
+  点低于 0.85 告警。样本够 5 个以后，低于均值再减去一段波动也告警。没有订单时不要把成功率当成 0。
+- [`stl_anomalies`](../demo/ms-lab/aiops-detector/anomaly.py) 先去掉趋势和每天的起伏，只对残差判断。
+- [`rca.py`](../demo/ms-lab/aiops-detector/rca.py) 从 Jaeger 拉入口服务 `gateway` 的
+  Trace，按服务算自身耗时（span 耗时减去子 span），和中位数基线比出超额耗时。总超额不足
+  [`EXCESS_MIN_MS`](../demo/ms-lab/aiops-detector/rca.py)（20 毫秒）时，延迟这一维不参与打分。打分是
+  0.7 乘超额耗时占比加 0.3 乘错误起点占比。采样太稀、时钟不准、整集群网络在抖，都会指错。第 13 节的
+  `chaos.sh` 会把 `inventory-service` 排到第一。
+
+### 演示
+
+先看检测器还活着。`ok` 为 true。`last_alert`
+可能是更早的失败订单留下的，这一节的验收用下面的合成数据。
+
+```bash
+kubectl -n ms-lab exec deploy/aiops-detector -- python3 -c \
+  'import json,urllib.request; print(json.dumps(json.load(urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=10)), indent=4))'
+```
+
+```json
+{
+    "ok": true,
+    "service": "aiops-detector",
+    "last_alert": "ALERT order_success_rate=0.000 thr=0.99 mu=0.633 hour=20",
+    "samples": [1.0, 1.0, 1.0, 1.0, 1.0]
+}
+```
+
+曲线长 72，周期 12，第 40 点改成 160。日志是 20 个正常窗口，每个窗口 10 条 `INFO`，再加 40 条
+`ERROR`，`window_s=30`。
+
+```bash
+kubectl -n ms-lab exec -i deploy/aiops-detector -- python3 - <<'PY'
+import json, math, urllib.request
+
+def post(path, body):
+    req = urllib.request.Request(
+        "http://127.0.0.1:8080" + path,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    return json.load(urllib.request.urlopen(req, timeout=30))
+
+series = [100 + 10 * math.sin(2 * math.pi * i / 12) for i in range(72)]
+series[40] = 160
+stl = post("/anomaly/stl", {"series": series, "period": 12})
+print("stl enough", stl.get("enough_data"), "anomalies", stl.get("anomaly_indices"))
+
+lines = []
+for w in range(20):
+    for j in range(10):
+        lines.append({"ts": 1700000000 + w * 30 + j, "text": f"INFO order created id={w * 100 + j}"})
+for j in range(40):
+    lines.append({"ts": 1700000000 + 20 * 30 + j % 25, "text": f"ERROR feign.RetryableException: Read timed out id={j}"})
+logs = post("/anomaly/logs", {"lines": lines, "window_s": 30})
+print("log enough", logs.get("enough_data"), "windows", len(logs.get("anomalous", [])))
+for w in logs.get("anomalous", []):
+    print("window", {k: w.get(k) for k in ("n", "errors", "error_ratio", "score")})
+PY
+```
+
+```text
+stl enough True anomalies [40]
+log enough True windows 2
+window {'n': 20, 'errors': 20, 'error_ratio': 1.0, 'score': -0.7671}
+window {'n': 20, 'errors': 20, 'error_ratio': 1.0, 'score': -0.7691}
+```
+
+验收：STL 异常点包含 40。日志至少标出两个错误比例为 1 的窗口。`score` 的具体小数每次可以不同。
+
+### 实验
+
+学员指出第 40 点，并说出日志里被标出的是错误突然变多的那两个窗口，它们的 `error_ratio` 都是 1。
 
 [返回总览](#总览)
 
@@ -2123,7 +3289,7 @@ sequenceDiagram
 
 ### 13.2 故障注入与自愈
 
-#### 13.2.1 演示：随机注入服务延迟，观察熔断、智能路由切换、告警触发
+#### 13.2.1 方案：随机注入服务延迟，观察熔断、智能路由切换、告警触发
 
 故障注入方式：
 
@@ -2145,7 +3311,7 @@ curl -X POST inventory:8080/chaos/latency -d '{"ms":2000}'
 
 ### 13.3 性能与资源压测
 
-#### 13.3.1 演示：使用 wrk + GPU 监控展示模型服务吞吐量
+#### 13.3.1 方案：使用 wrk + GPU 监控展示模型服务吞吐量
 
 ```bash
 wrk -t4 -c64 -d60s -s recommend.lua http://gateway/api/recommend
@@ -2166,6 +3332,70 @@ nvidia-smi dmon -s u
 > - **做法**：分池压测；显存水位告警；金丝雀双载要算显存；备好 CPU 降级模型。
 
 **§13 小结**：综合演示的价值是「机制联动」，不是新概念堆砌。
+
+**第 13 节课堂**（PPT 第 55 页。验收：终端打出 `CHAOS OK`）
+
+- 一次访问串起两天：网关验签和灰度，订单与库存，推荐三阶段，然后是检测和扩容建议。对照第 55
+  页那张表，每一步指回前面的节。
+- [`chaos.sh`](../demo/ms-lab/scripts/chaos.sh) 按这个顺序做：库存变慢，下单出现降级体，`/rca`
+  的第一名是 `inventory-service`；清掉库存延迟后把金丝雀拖慢，`/route`
+  改选稳定版；金丝雀慢过推荐编排的读超时，[`fallbackBody`](../demo/ms-lab/recommend-bff/src/main/java/com/mslab/recommend/RecommendBffApplication.java)
+  仍返回 8 个商品，头上有 `X-Degraded: true`。脚本退出时自己清掉两处延迟。
+- CPU 的扩容曲线套不到
+  GPU。只压平均值，看不出推荐和下单叠在一起的尖峰。两个版本同时载入会占两份显存。节点没有卡时，多加
+  Pod 只会停在 Pending。本课不跑 wrk，也没有 GPU。
+
+### 演示
+
+在 `/root/ms-lab` 跑完整脚本。它会自己清掉注入的延迟。这一步含大约 45 秒打流量，中间参考第 55
+页，看每一步对应哪一节。
+
+```bash
+cd /root/ms-lab
+MS_LAB_HOST="$MS_LAB_HOST" bash scripts/chaos.sh
+```
+
+| 步骤 | 参数                                                       | 看到什么                                                                                  |
+| ---- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 1    | `inventory` 延迟 `2000` 毫秒，`u2` 对 `sku-2` 下 12 单     | 12 笔都是 `degraded:true`，`code=INVENTORY_UNAVAILABLE`                                   |
+| 2    | 等约 10 秒后查 `/rca?entry=gateway&minutes=5`              | `top1=inventory-service`。一次实测 `traces=200`，`score=0.4939`，`excess_self_ms=24022.6` |
+| 3    | 清掉库存延迟；`recommend-canary` 延迟 `300` 毫秒，再打流量 | `best` 为 `recommend`，金丝雀的预测延迟更高。一次实测稳定版 `0.56`，金丝雀 `353.54`       |
+| 4    | `recommend-canary` 延迟 `2500` 毫秒，超过 bff 读超时       | 金丝雀用户 `u10`，`X-Degraded: true`，`items` 有 8 个，`model_version` 为 `fallback`      |
+| 清理 | 脚本退出时把两处延迟改回 `0`                               | `{"ok":true,"chaos_latency_ms":0}`                                                        |
+
+库存变慢时，一笔下单的正文是：
+
+```json
+{
+    "degraded": true,
+    "ok": false,
+    "inventory": {
+        "ok": false,
+        "code": "INVENTORY_UNAVAILABLE",
+        "degraded": true,
+        "message": "feign.RetryableException: Read timed out executing POST http://inventory-service:8080/api/inventory/sku-2/reserve"
+    },
+    "code": "INVENTORY_UNAVAILABLE",
+    "message": "feign.RetryableException: Read timed out executing POST http://inventory-service:8080/api/inventory/sku-2/reserve"
+}
+```
+
+根因排序的前三名，一次实测：
+
+```text
+traces=200 top1=inventory-service
+  inventory-service  score=0.4939  excess_self_ms=24022.6
+  order-service      score=0.1986  excess_self_ms=9658.0
+  recommend-bff      score=0.0036  excess_self_ms=173.0
+```
+
+`traces` 和分数每次不同。验收看 `top1` 是 `inventory-service`。终端依次出现
+`inventory chaos OK`、`RCA OK`、`route switch OK`、`bff fallback OK`，最后是 `CHAOS OK`。
+
+### 实验
+
+学员按顺序说出这四句：库存慢、根因指向库存、路由离开变慢的金丝雀、推荐返回了 8
+个降级商品而不是空列表。
 
 [返回总览](#总览)
 
@@ -2221,6 +3451,127 @@ nvidia-smi dmon -s u
    → 幂等发布 → 模型服务化 → 智能治理 → 推荐 → AIOps → 综合闭环
 ```
 
+**第 14 节课堂**（PPT 第 56–58 页。验收：`u10` 只变分数，`u1` 的版本和分数各来自一个头）
+
+- 推荐有两个开关。[`X-Canary`](../demo/ms-lab/gateway/src/main/java/com/mslab/gateway/AuthHeaderFilter.java)
+  决定人进哪套进程：`true`
+  进金丝雀，[`X-Version`](../demo/ms-lab/recommend-bff/src/main/java/com/mslab/recommend/RecommendBffApplication.java)
+  是 `v2`；`false` 进稳定版，`X-Version` 是
+  `v1`。[`X-Experiment`](../demo/ms-lab/model-service/service.py)
+  决定这套进程里用哪一份权重，`ranker_v1` 或 `ranker_v2`，分数跟着变。
+- 第 8 节已经有基线：不写这两个头时，网关自己算。`u10` 进金丝雀，用 `ranker_v2`，首位 `sku-2` /
+  `0.9029`。`u1` 进稳定版，用 `ranker_v2`，首位 `sku-2` / `0.887`。
+- 这一节只补两下没打过的请求。`u10` 只加 `X-Experiment: ranker_v1`，人还留在金丝雀里。`u1` 同时写
+  `X-Canary: true` 和 `X-Experiment: ranker_v1`，版本和分数都变。
+- 第 13 节里把人送进变慢的 `recommend-canary` 的，是 `X-Canary: true`。只改
+  `X-Experiment`，人还停在原来的进程上。
+
+### 演示
+
+讲师把这两下连着打。先取节点地址，再分别为两个人拿 token。`POST /public/token` 的正文是
+`{"userId":"u10"}` 和 `{"userId":"u1"}`。
+
+```bash
+export MS_LAB_HOST=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+T10=$(curl -sf -X POST "http://${MS_LAB_HOST}:30888/public/token" \
+  -H 'Content-Type: application/json' -d '{"userId":"u10"}' \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+T1=$(curl -sf -X POST "http://${MS_LAB_HOST}:30888/public/token" \
+  -H 'Content-Type: application/json' -d '{"userId":"u1"}' \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+```
+
+`u10` 的请求不写 `X-Canary`，只加 `X-Experiment: ranker_v1`。`curl -D -` 把响应头打在正文前面。
+
+```bash
+curl -sS -D - -o /tmp/u10-exp.json "http://${MS_LAB_HOST}:30888/api/recommend" \
+  -H "Authorization: Bearer $T10" -H 'X-Experiment: ranker_v1'
+python3 -m json.tool /tmp/u10-exp.json
+```
+
+```text
+HTTP/1.1 200 OK
+X-Version: v2
+Content-Type: application/json
+Content-Length: 406
+Date: <响应生成时间>
+X-Canary: true
+X-Experiment: ranker_v1
+```
+
+```json
+{
+    "user_id": "u10",
+    "experiment": "ranker_v1",
+    "model_version": "v2",
+    "model_sha": "adeedd926a3f",
+    "canary": true,
+    "items": [
+        { "sku": "sku-2", "score": 0.7506 },
+        { "sku": "sku-12", "score": 0.7012 },
+        { "sku": "sku-8", "score": 0.6888 },
+        { "sku": "sku-1", "score": 0.6864 },
+        { "sku": "sku-4", "score": 0.6819 },
+        { "sku": "sku-11", "score": 0.6443 },
+        { "sku": "sku-7", "score": 0.6069 },
+        { "sku": "sku-6", "score": 0.5902 }
+    ]
+}
+```
+
+`u1` 的请求同时写 `X-Canary: true` 和 `X-Experiment: ranker_v1`。
+
+```bash
+curl -sS -D - -o /tmp/u1-both.json "http://${MS_LAB_HOST}:30888/api/recommend" \
+  -H "Authorization: Bearer $T1" -H 'X-Canary: true' -H 'X-Experiment: ranker_v1'
+python3 -m json.tool /tmp/u1-both.json
+```
+
+```text
+HTTP/1.1 200 OK
+X-Version: v2
+Content-Type: application/json
+Content-Length: 405
+Date: <响应生成时间>
+X-Canary: true
+X-Experiment: ranker_v1
+```
+
+```json
+{
+    "user_id": "u1",
+    "experiment": "ranker_v1",
+    "model_version": "v2",
+    "model_sha": "adeedd926a3f",
+    "canary": true,
+    "items": [
+        { "sku": "sku-6", "score": 0.7515 },
+        { "sku": "sku-4", "score": 0.7348 },
+        { "sku": "sku-2", "score": 0.7157 },
+        { "sku": "sku-10", "score": 0.7155 },
+        { "sku": "sku-5", "score": 0.6889 },
+        { "sku": "sku-11", "score": 0.6777 },
+        { "sku": "sku-7", "score": 0.6556 },
+        { "sku": "sku-3", "score": 0.5895 }
+    ]
+}
+```
+
+| 请求                                                      | 不带头时                              | 这次                                                                                                     |
+| --------------------------------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `u10` 只加 `X-Experiment: ranker_v1`                      | `v2`，`ranker_v2`，`sku-2` / `0.9029` | 仍是 `X-Canary: true`、`X-Version: v2`，实验变成 `ranker_v1`，首位仍是 `sku-2`，分数 `0.7506`，商品 8 个 |
+| `u1` 同时写 `X-Canary: true` 和 `X-Experiment: ranker_v1` | `v1`，`ranker_v2`，`sku-2` / `0.887`  | `X-Canary: true`，`X-Version: v2`，`ranker_v1`，首位 `sku-6` / `0.7515`，商品 8 个                       |
+
+`u10` 只变了分数，人还在金丝雀里。`u1` 的版本从 v1 变成 v2，是 `X-Canary: true` 把他送进了
+`recommend-canary`；首位和分数变了，是 `X-Experiment` 换成了 `ranker_v1`。
+
+验收：两段正文和上表一致。能指出 `u10` 只变了分数，`u1` 的版本变化来自 `X-Canary`，分数变化来自
+`X-Experiment`。
+
+### 实验
+
+跟做的人在自己的机器上打同两下。学员指出哪一次只变了分数，哪一次版本和分数都变了，分别是哪个头造成的。
+
 [返回总览](#总览)
 
 ---
@@ -2229,20 +3580,20 @@ nvidia-smi dmon -s u
 
 ### A. 组件与选型速查
 
-| 能力       | 本课默认             | 可替换                 | 备注                       |
-| ---------- | -------------------- | ---------------------- | -------------------------- |
-| 注册/配置  | Nacos                | Consul、Apollo（配置） | 中小团队一体省事           |
-| 网关       | Spring Cloud Gateway | APISIX、Nginx Ingress  | 过滤器保持薄               |
-| 同步调用   | OpenFeign            | RestClient、gRPC       | 超时必配                   |
-| 熔断限流   | Sentinel             | Resilience4j           | 降级体禁止 null            |
-| 消息       | Kafka / RabbitMQ     | RocketMQ               | 事务消息可用 RocketMQ      |
-| 分布式事务 | Outbox + 消息        | Seata AT、TCC          | 热点慎用 AT                |
-| 追踪       | Jaeger / OTel        | SkyWalking             | 错误全采样                 |
-| 指标       | Prometheus + Grafana | —                      | 业务指标打标签             |
-| 日志       | ELK                  | Loki + Grafana         | 控制采样与字段             |
-| 模型服务   | BentoML / Triton     | TorchServe、TFServing  | 版本与镜像钉死             |
-| 向量检索   | Milvus               | Faiss 单机             | 召回阶段                   |
-| 编排       | Kubernetes `ms-lab`  | 自备单节点 / kind      | 课堂默认 K8s，不用 Compose |
+| 能力       | 本课默认             | 可替换                 | 备注                                  |
+| ---------- | -------------------- | ---------------------- | ------------------------------------- |
+| 注册/配置  | Nacos                | Consul、Apollo（配置） | 中小团队一体省事                      |
+| 网关       | Spring Cloud Gateway | APISIX、Nginx Ingress  | 过滤器保持薄                          |
+| 同步调用   | OpenFeign            | RestClient、gRPC       | 超时必配                              |
+| 熔断限流   | Sentinel             | Resilience4j           | 降级体禁止 null                       |
+| 消息       | Kafka / RabbitMQ     | RocketMQ               | 事务消息可用 RocketMQ                 |
+| 分布式事务 | Outbox + 消息        | Seata AT、TCC          | 热点慎用 AT                           |
+| 追踪       | Jaeger / OTel        | SkyWalking             | 错误全采样                            |
+| 指标       | Prometheus + Grafana | —                      | 业务指标打标签                        |
+| 日志       | ELK                  | Loki + Grafana         | 控制采样与字段                        |
+| 模型服务   | BentoML / Triton     | TorchServe、TFServing  | 版本与镜像钉死                        |
+| 向量检索   | Milvus               | Faiss 单机             | 召回阶段                              |
+| 编排       | Kubernetes `ms-lab`  | KubeClipper 单节点     | 课堂默认 K8s，不用 Compose、不用 kind |
 
 ---
 
@@ -2321,12 +3672,13 @@ CREATE TABLE outbox (
 
 ---
 
-### F. 实操清单与建议时长
+### F. 课堂环节与建议时长
 
-> **本班默认**：学员在本机 kind `ms-lab` 对照「验收关键词」确认；讲师投屏同步演示。\
-> 跟做超时不阻塞下午进度；排障可对照 lab 实录踩坑摘要。
+> **本班默认**：学员在 KubeClipper 集群的命名空间 `ms-lab`
+> 上对照「验收关键词」确认；讲师投屏同步演示。\
+> 跟做超时不阻塞下午进度。第一天排障对照 lab 实录；第二天踩坑写在对应节的演示里。
 
-| 实操                   | 时长   | 章节    | 验收关键词（全员）        | 本班执行                 |
+| 环节                   | 时长   | 章节    | 验收关键词（全员）        | 本班执行                 |
 | ---------------------- | ------ | ------- | ------------------------- | ------------------------ |
 | 订单/库存/用户拆分讨论 | 10 min | §1.2.2  | 上下文图、同步/异步标注   | 全员白板                 |
 | Feign 调库存           | 10 min | §2.1.2  | 超时、Fallback 非 null    | 本机 curl / 跟讲师演示   |
@@ -2336,7 +3688,7 @@ CREATE TABLE outbox (
 | 事务消息/Outbox        | 10 min | §6.2.4  | Stream 有 `order.created` | 本机 / 跟演示            |
 | Jaeger Span            | 10 min | §7.3.2  | 链路可见                  | 全员打开本机 Jaeger UI   |
 | 10% 金丝雀             | 15 min | §8.2.2  | 比例约 3–20/100           | 本机统计 / 跟演示        |
-| A/B 实验层日志         | 20 min | §11.3.2 | 稳定分桶、`ab_split`      | 本机跟看日志             |
+| A/B 实验层日志         | 20 min | §11.3.2 | 首位分数不同、实验号不变  | 本机跟做两次推荐         |
 | 智能告警减夜间误报     | 15 min | §12.2.2 | 误报低、故障可检          | 本机 AIOps 接口          |
 
 ---
@@ -2344,22 +3696,23 @@ CREATE TABLE outbox (
 #### F.1 验收归属（单栈 `ms-lab`）
 
 > 一个命名空间 `ms-lab`：Day 1 / §8 由 Java 服务验收，§9–§12 由 Python 服务验收，§13 混合。\
-> **学员在本机 kind 构建部署**（见 lab 文首）；验收以 `smoke-e2e.sh` / `chaos.sh` 与 UI 现象为准。
+> **学员在 KubeClipper 节点上构建并 `ctr` 导入**（见 lab 文首，不要设 `KIND_CLUSTER`）；验收以
+> `smoke-e2e.sh` / `chaos.sh` 与 UI 现象为准。
 
-| 实操                         | 语言          | 验收（`smoke-e2e.sh` / `chaos.sh` 断言）                                                       | 说明                                    |
-| ---------------------------- | ------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------- |
-| 订单/库存/用户拆分讨论       | —             | 仅演示                                                                                         | 讨论题，无 lab 脚本                     |
-| Feign 调库存                 | Java          | chaos 出现非 null 降级体                                                                       | 超时与降级体                            |
-| 连接池参数热更新             | Java          | Nacos 发布后不重启生效                                                                         | 见统一实录 §3.3.2                       |
-| 灰度标识过滤器               | Java          | JWT + `X-Canary`                                                                               | 默认稳定                                |
-| 慢调用比例熔断               | Java          | chaos 出现降级体                                                                               | Java 主路径为 Feign 超时，Sentinel 为辅 |
-| 事务消息 / Outbox            | Java          | Redis Stream `order.created` 有消息                                                            | 「杀进程不丢事件」为仅演示              |
-| Jaeger Span                  | Java          | 服务名含 `order-service`；链路 gateway→order→inventory                                         | 显式 Span 为仅演示                      |
-| 10% 金丝雀                   | Java + Python | u1..u100 中 3–20                                                                               | 回滚（`CANARY_PERCENT=0`）为仅演示      |
-| 模型服务化 + 热加载          | Python        | 网关响应带 `model_sha`；重训 + reload 后 sha 变化且 `restartCount` 不变                        | §9                                      |
-| 智能路由 / 预测扩缩容        | Python        | `/route` 在 canary 变慢后切到 `recommend`；`/scale` 为 `engine=prophet`                        | §10                                     |
-| A/B 实验层                   | Java + Python | `X-Experiment` 改变分数；分桶稳定 + `ab_split` 日志                                            | 实验 ≠ 发布，见讲义 §11.3.2             |
-| 智能告警 / STL / 日志 / 根因 | Python        | `/health`；STL 与 IsolationForest 合成数据检出；chaos 后 `/rca` 的 top1 为 `inventory-service` | 误报回放与标注反馈为仅演示              |
+| 环节                         | 语言          | 验收（`smoke-e2e.sh` / `chaos.sh` 断言）                                                       | 说明                                       |
+| ---------------------------- | ------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| 订单/库存/用户拆分讨论       | —             | 仅演示                                                                                         | 讨论题，无 lab 脚本                        |
+| Feign 调库存                 | Java          | chaos 出现非 null 降级体                                                                       | 超时与降级体                               |
+| 连接池参数热更新             | Java          | Nacos 发布后不重启生效                                                                         | 见统一实录 §3.3.2                          |
+| 灰度标识过滤器               | Java          | JWT + `X-Canary`                                                                               | 默认稳定                                   |
+| 慢调用比例熔断               | Java          | chaos 出现降级体                                                                               | Java 主路径为 Feign 超时，Sentinel 为辅    |
+| 事务消息 / Outbox            | Java          | Redis Stream `order.created` 有消息                                                            | 「杀进程不丢事件」为仅演示                 |
+| Jaeger Span                  | Java          | 服务名含 `order-service`；链路 gateway→order→inventory                                         | 显式 Span 为仅演示                         |
+| 10% 金丝雀                   | Java + Python | u1..u100 中 3–20                                                                               | 回滚（`CANARY_PERCENT=0`）为仅演示         |
+| 模型服务化 + 热加载          | Python        | 网关响应带 `model_sha`；重训 + reload 后 sha 变化且 `restartCount` 不变                        | §9                                         |
+| 智能路由 / 预测扩缩容        | Python        | `/route` 在 canary 变慢后切到 `recommend`；`/scale` 为 `engine=prophet`                        | §10                                        |
+| A/B 实验层                   | Java + Python | `X-Experiment` 改变首位分数；同一用户不带实验头时实验号不变                                    | 实验和发布共用切流，解决的问题不同，见 §11 |
+| 智能告警 / STL / 日志 / 根因 | Python        | `/health`；STL 与 IsolationForest 合成数据检出；chaos 后 `/rca` 的 top1 为 `inventory-service` | 误报回放与标注反馈为仅演示                 |
 
 > 「验收」指脚本中有断言；「仅演示」指讲义中的讲解或白板环节，无自动化断言。
 
@@ -2378,28 +3731,29 @@ demo/ms-lab/
   scripts/{build-load.sh,deploy.sh,smoke-e2e.sh,chaos.sh,publish-nacos-config.sh}
 ```
 
-**acubic-cicd NodePort（实测）**：
+**NodePort**：
 
 | 服务       | NodePort | 示例                          |
 | ---------- | -------- | ----------------------------- |
-| gateway    | 30888    | `http://103.198.127.21:30888` |
+| gateway    | 30888    | `http://${MS_LAB_HOST}:30888` |
 | nacos      | 30848    | `/nacos/`                     |
 | grafana    | 30890    | admin / admin                 |
 | jaeger     | 30891    | UI `/`                        |
 | prometheus | 30892    | `/api/v1/query`               |
 
 ```bash
-# 客户自备机（推荐）
-cd demo/ms-lab
-kind create cluster --name ms-lab --config k8s/kind-ms-lab.yaml
-export DOCKER_MIRROR=docker.m.daocloud.io KIND_CLUSTER=ms-lab
+# 在 KubeClipper 节点上。集群 demo 已存在，不要 kind create，不要设 KIND_CLUSTER。
+cd /root/ms-lab
+export DOCKER_MIRROR=docker.m.daocloud.io
+unset KIND_CLUSTER
 bash scripts/build-load.sh && bash scripts/deploy.sh
-MS_LAB_HOST=127.0.0.1 bash scripts/smoke-e2e.sh
+export MS_LAB_HOST=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+MS_LAB_HOST="$MS_LAB_HOST" bash scripts/smoke-e2e.sh
 ```
 
-完整命令与输出见统一实录
-[`learning-microservices-in-2-days-lab.md`](./learning-microservices-in-2-days-lab.md) （部署
-§2.2，§9–§12 的 Python 服务见 §5）。
+搭建和第一天的命令见
+[`learning-microservices-in-2-days-lab.md`](./learning-microservices-in-2-days-lab.md) 的部署
+§2.2。第 9–12 节的 Python 课堂命令在本讲义对应节的「演示」。
 
 ---
 
@@ -2461,18 +3815,20 @@ management:
 
 ### I. 术语表
 
-| 术语          | 含义                                     |
-| ------------- | ---------------------------------------- |
-| 限界上下文    | DDD 中术语与模型的边界                   |
-| 聚合根        | 一致性边界的入口实体                     |
-| 舱壁 Bulkhead | 限制并发，防止耗尽共享线程池             |
-| 半消息        | 事务消息中先对消费者不可见的消息         |
-| Outbox        | 与业务同行写入的待发事件表               |
-| 金丝雀        | 小比例流量验证新版本                     |
-| 特征漂移      | 线上特征分布偏离训练/调参分布            |
-| 动态 Batching | 聚集短时间请求一起推理以提吞吐           |
-| PSI           | Population Stability Index，分布漂移指标 |
-| SLI/SLO       | 服务水平指标/目标                        |
+| 术语           | 含义                                                     |
+| -------------- | -------------------------------------------------------- |
+| 限界上下文     | DDD 中术语与模型的边界                                   |
+| 高内聚、低耦合 | 模块内部强相关，模块之间只通过窄接口依赖；拆分的基本原则 |
+| 共同闭包       | 因同一原因、同一时间修改的功能放在同一个服务里           |
+| 聚合根         | 一致性边界的入口实体                                     |
+| 舱壁 Bulkhead  | 限制并发，防止耗尽共享线程池                             |
+| 半消息         | 事务消息中先对消费者不可见的消息                         |
+| Outbox         | 与业务同行写入的待发事件表                               |
+| 金丝雀         | 小比例流量验证新版本                                     |
+| 特征漂移       | 线上特征分布偏离训练/调参分布                            |
+| 动态 Batching  | 聚集短时间请求一起推理以提吞吐                           |
+| PSI            | Population Stability Index，分布漂移指标                 |
+| SLI/SLO        | 服务水平指标/目标                                        |
 
 ---
 
@@ -2516,9 +3872,17 @@ BY 说明）。Kubernetes 文档许可为
 | 24 | `azure-retry.png`                          | [Retry](https://learn.microsoft.com/en-us/azure/architecture/patterns/retry)                                                     |
 | 25 | `azure-gateway-versions.png`               | [Gateway Routing — multiple versions](https://learn.microsoft.com/en-us/azure/architecture/patterns/gateway-routing)             |
 
+- Stevens, Myers, Constantine — “Structured Design,” _IBM Systems Journal_ 13(2),
+  1974（高内聚、低耦合）
+- Robert C. Martin — _Clean Architecture_（单一职责、共同闭包、无环依赖）
+- Eric Evans — _Domain-Driven Design_（限界上下文、聚合）
 - Sam Newman — _Building Microservices_（拆分与演进）
 - Vaughn Vernon — _Implementing Domain-Driven Design_（上下文映射）
-- 《微服务架构设计模式》— Chris Richardson（Saga、Out箱等）
+- Chris Richardson — _Microservices Patterns_（第 2 章按业务能力与子域拆分；Saga、Outbox）
+- Martin Fowler, James Lewis —
+  [Microservices](https://martinfowler.com/articles/microservices.html)（按业务能力组织、数据归服务所有）
+- 周志明 —
+  《凤凰架构》，[边界：微服务的粒度](https://icyfenix.cn/methodology/forward-msa/granularity.html)
 - Sentinel 官方文档 — 规则与控制台
 - OpenTelemetry 规范 — Trace/Metrics/Logs 关联
 - BentoML / NVIDIA Triton 文档 — 模型部署
@@ -2537,4 +3901,4 @@ BY 说明）。Kubernetes 文档许可为
 ---
 
 **文档结束** · 与大纲配套使用；代码片段为课堂示意，生产前需完成安全加固与压测校准。\
-**修订**：客户自备 Linux/WSL2（≥16GiB）+ kind 部署 `ms-lab`；环境步骤见 lab 文首。
+**修订**：实验环境为 KubeClipper 单节点 Kubernetes（集群 `demo`），不用 kind。环境步骤见 lab 文首。
