@@ -171,7 +171,7 @@ http://${MS_LAB_HOST}:30891            → Jaeger UI
 
 ## 一、架构演进与微服务设计哲学
 
-![微服务逻辑架构：客户端经 API 网关访问领域服务，服务拥有独立数据并经消息中间件解耦](./images/microservices/azure-microservices-logical.svg)
+![微服务逻辑架构：客户端经 API 网关访问领域服务，服务拥有独立数据并经消息中间件解耦](./images/microservices/azure-microservices-logical.png)
 
 > **图 1.**
 > 本课要落地的目标形态：入口在网关，领域服务各自拥有数据库，跨域协作走消息，观测与编排作为横切能力。
@@ -269,7 +269,7 @@ wrk -t4 -c100 -d30s -s create_order.lua http://localhost:8080
 | 联调成本   | 契约、版本、环境一致性     | 契约测试、消费方驱动（CDC）        |
 | 延迟叠加   | 一次用户请求多跳 RPC       | 并行调用、异步化、BFF 聚合         |
 
-![绞杀者模式四步：门面分流、逐步搬迁、下线遗留系统、最后去掉门面](./images/microservices/azure-strangler-fig.svg)
+![绞杀者模式四步：门面分流、逐步搬迁、下线遗留系统、最后去掉门面](./images/microservices/azure-strangler-fig.png)
 
 > **图 3.**
 > 从单体迁到微服务时，用门面把流量在遗留系统与新服务之间切分，按能力逐块搬，而不是一次重写。
@@ -407,17 +407,17 @@ flowchart LR
 | 学习与运维成本 | 中（偏开发）                        | 中（偏平台）               | 高（平台+网络）                  |
 | 适合团队       | 中小 Java 团队快速治理              | 已上 K8s、多语言           | 多语言、强统一流量治理、有平台组 |
 
-![本课 Spring Cloud 栈：组件演进与 Gateway、Nacos、OpenFeign、Sentinel 关系](./images/microservices/spring-cloud-course-stack.svg)
+![本课 Spring Cloud 栈：组件演进与 Gateway、Nacos、OpenFeign、Sentinel 关系](./images/microservices/spring-cloud-course-stack.png)
 
 > **图 5.** 上半是治理能力的实现更迭；下半是本课默认栈。Gateway / OpenFeign / LoadBalancer 走 Spring
 > Cloud 编程模型，Nacos / Sentinel 是对应能力的开源实现，**不是**云厂商产品课。
 
-![Spring Cloud 进程内 SDK 与 Istio 边车架构对照](./images/microservices/spring-cloud-vs-istio.svg)
+![Spring Cloud 进程内 SDK 与 Istio 边车架构对照](./images/microservices/spring-cloud-vs-istio.png)
 
 > **图 6.** 同一类治理问题，落点不同：本课把发现、调用、熔断放在**应用进程内**；Istio 把流量治理放到
 > **Envoy 边车 + istiod**。对照 §1.3 选型表与 §1.3.1。
 
-![Kubernetes 集群：控制面与工作节点上的 kubelet、kube-proxy 和 Pod](./images/microservices/k8s-components.svg)
+![Kubernetes 集群：控制面与工作节点上的 kubelet、kube-proxy 和 Pod](./images/microservices/k8s-components.png)
 
 > **图 7.** 课堂运行时落在这张图的工作节点上：控制面调度，节点上的 kubelet 拉起 Pod，kube-proxy 提供
 > Service 负载均衡。
@@ -426,7 +426,7 @@ flowchart LR
 > Documentation。许可 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。原图
 > [components-of-kubernetes.svg](https://kubernetes.io/images/docs/components-of-kubernetes.svg)。
 
-![Istio 边车模式：数据面 Envoy 代理服务流量，控制面 istiod 下发发现、配置与证书](./images/microservices/istio-architecture.svg)
+![Istio 边车模式：数据面 Envoy 代理服务流量，控制面 istiod 下发发现、配置与证书](./images/microservices/istio-architecture.png)
 
 > **图 8.** Istio 官方架构细图（控制面 / 数据面）。先看图 6 的对比结论，需要细节时再展开本图。
 >
@@ -634,7 +634,7 @@ curl -sf -X POST "http://${MS_LAB_HOST}:30888/api/orders" \
 
 ### 2.2 高性能 gRPC：IDL 定义与协议选型
 
-![gRPC：客户端 stub 与服务端通过 Protobuf 请求和响应通信](./images/microservices/grpc-concept.svg)
+![gRPC：客户端 stub 与服务端通过 Protobuf 请求和响应通信](./images/microservices/grpc-concept.png)
 
 > **图 9.** IDL 生成的 stub 把远程方法伪装成本地调用。课堂里 Java 订单服务与 Python
 > 推荐服务可以用同一份 proto 对接。
@@ -729,7 +729,7 @@ ghz --insecure --proto order.proto --call order.v1.OrderQuery/GetOrder \
 - **双 11 特征流、推荐异步推理**：Kafka（见 §9.3）。
 - **事务消息**：RocketMQ 事务消息或 Kafka + Outbox（见 §6）。
 
-![事件驱动：生产者把事件送入摄取层，再扇出到多个消费者](./images/microservices/azure-event-driven.svg)
+![事件驱动：生产者把事件送入摄取层，再扇出到多个消费者](./images/microservices/azure-event-driven.png)
 
 > **图 10.**
 > 订单状态变更走这条路：订单服务是生产者，积分、推荐、通知是互相独立的消费者，中间不互相调用。
@@ -1146,7 +1146,7 @@ sequenceDiagram
   Note over Order: 内网仍可二次校验关键操作
 ```
 
-![OAuth 2.0 授权码流程：原生应用先换授权码，再换 access token，并用该 token 调用 Web API](./images/microservices/azure-oauth2-auth-code.svg)
+![OAuth 2.0 授权码流程：原生应用先换授权码，再换 access token，并用该 token 调用 Web API](./images/microservices/azure-oauth2-auth-code.png)
 
 > **图 15.** 登录拿令牌、API 带 Bearer、令牌过期后用 refresh token
 > 续期。课堂网关做的是图中右侧「校验 token」，而不是在每个请求里再走一遍授权码。
@@ -1504,7 +1504,7 @@ MS_LAB_HOST="$MS_LAB_HOST" bash scripts/chaos.sh
 > Azure Architecture Center。许可 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。原图
 > `_images/orchestrator.png`。
 
-![补偿事务：正向步骤成功则完成，任一步失败则按相反顺序执行补偿](./images/microservices/azure-compensating-transaction.svg)
+![补偿事务：正向步骤成功则完成，任一步失败则按相反顺序执行补偿](./images/microservices/azure-compensating-transaction.png)
 
 > **图 21.** Saga 失败时不能简单回滚别人的库，只能对已完成的步骤做反向操作，例如释放库存、解冻金额。
 >
@@ -3846,27 +3846,27 @@ BY 说明）。Kubernetes 文档许可为
 
 | 图 | 文件                                       | 来源                                                                                                                             |
 | -- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| 1  | `azure-microservices-logical.svg`          | [Microservices architecture style](https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/microservices) |
+| 1  | `azure-microservices-logical.png`          | [Microservices architecture style](https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/microservices) |
 | 2  | `azure-cicd-monolith-vs-microservices.png` | [CI/CD for microservices](https://learn.microsoft.com/en-us/azure/architecture/microservices/ci-cd)                              |
-| 3  | `azure-strangler-fig.svg`                  | [Strangler Fig](https://learn.microsoft.com/en-us/azure/architecture/patterns/strangler-fig)                                     |
+| 3  | `azure-strangler-fig.png`                  | [Strangler Fig](https://learn.microsoft.com/en-us/azure/architecture/patterns/strangler-fig)                                     |
 | 4  | `azure-microservices-patterns.png`         | [Design patterns for microservices](https://learn.microsoft.com/en-us/azure/architecture/microservices/design/patterns)          |
-| 5  | `spring-cloud-course-stack.svg`            | 课程自制：本课 Spring Cloud 栈与组件演进                                                                                         |
-| 6  | `spring-cloud-vs-istio.svg`                | 课程自制：进程内 SDK vs Istio 边车                                                                                               |
-| 7  | `k8s-components.svg`                       | [Kubernetes cluster architecture](https://kubernetes.io/docs/concepts/architecture/)                                             |
-| 8  | `istio-architecture.svg`                   | [Istio architecture](https://istio.io/latest/docs/ops/deployment/architecture/)                                                  |
-| 9  | `grpc-concept.svg`                         | [Introduction to gRPC](https://grpc.io/docs/what-is-grpc/introduction/)                                                          |
-| 10 | `azure-event-driven.svg`                   | [Event-driven architecture](https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/event-driven)         |
+| 5  | `spring-cloud-course-stack.png`            | 课程自制：本课 Spring Cloud 栈与组件演进                                                                                         |
+| 6  | `spring-cloud-vs-istio.png`                | 课程自制：进程内 SDK vs Istio 边车                                                                                               |
+| 7  | `k8s-components.png`                       | [Kubernetes cluster architecture](https://kubernetes.io/docs/concepts/architecture/)                                             |
+| 8  | `istio-architecture.png`                   | [Istio architecture](https://istio.io/latest/docs/ops/deployment/architecture/)                                                  |
+| 9  | `grpc-concept.png`                         | [Introduction to gRPC](https://grpc.io/docs/what-is-grpc/introduction/)                                                          |
+| 10 | `azure-event-driven.png`                   | [Event-driven architecture](https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/event-driven)         |
 | 11 | `nacos-architecture.jpeg`                  | [Nacos architecture](https://nacos.io/en/docs/architecture/)                                                                     |
 | 12 | `azure-health-endpoint.png`                | [Health Endpoint Monitoring](https://learn.microsoft.com/en-us/azure/architecture/patterns/health-endpoint-monitoring)           |
 | 13 | `nacos-logical.png`                        | [Nacos architecture](https://nacos.io/en/docs/architecture/)（Logical architecture）                                             |
 | 14 | `azure-gateway-routing.png`                | [Gateway Routing](https://learn.microsoft.com/en-us/azure/architecture/patterns/gateway-routing)                                 |
-| 15 | `azure-oauth2-auth-code.svg`               | [OAuth 2.0 authorization code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow)          |
+| 15 | `azure-oauth2-auth-code.png`               | [OAuth 2.0 authorization code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow)          |
 | 16 | `azure-bulkhead-pool.png`                  | [Bulkhead](https://learn.microsoft.com/en-us/azure/architecture/patterns/bulkhead)                                               |
 | 17 | `azure-circuit-breaker-states.png`         | [Circuit Breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker)                                 |
 | 18 | `azure-saga-overview.png`                  | [Saga](https://learn.microsoft.com/en-us/azure/architecture/patterns/saga)                                                       |
 | 19 | `azure-saga-choreography.png`              | [Saga — Choreography](https://learn.microsoft.com/en-us/azure/architecture/patterns/saga)                                        |
 | 20 | `azure-saga-orchestrator.png`              | [Saga — Orchestration](https://learn.microsoft.com/en-us/azure/architecture/patterns/saga)                                       |
-| 21 | `azure-compensating-transaction.svg`       | [Compensating Transaction](https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction)               |
+| 21 | `azure-compensating-transaction.png`       | [Compensating Transaction](https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction)               |
 | 22 | `jaeger-otel-architecture.png`             | [Jaeger architecture](https://www.jaegertracing.io/docs/latest/architecture/)                                                    |
 | 23 | `prometheus-architecture.png`              | [Prometheus overview](https://prometheus.io/docs/introduction/overview/)                                                         |
 | 24 | `azure-retry.png`                          | [Retry](https://learn.microsoft.com/en-us/azure/architecture/patterns/retry)                                                     |
