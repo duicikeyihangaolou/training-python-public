@@ -1030,7 +1030,7 @@ wait "$PF" 2>/dev/null || true
 kubectl -n ms-lab get pod -l app=order-service
 ```
 
-约 30 秒内 `/health` 的 `pool.maxSize` 变成 30，这个 Pod 的 `RESTARTS` 不变。上午到这里结束。
+约 30 秒内 `/health` 的 `pool.maxSize` 变成 30，这个 Pod 的 `RESTARTS` 不变。本节到这里结束。
 
 [返回总览](#总览)
 
@@ -2161,12 +2161,12 @@ canary=13/100 experiments={'ranker_v2': 51, 'ranker_v1': 49} versions={'v1': 87,
 
 #### 9.0.1 机器学习
 
-参考：[机器学习](https://blog.wuwenxiang.net/Machine-Learning)
+参考：[机器学习](https://blog.wuwenxiang.net/Machine-Learning)，
+[数据处理](https://gitee.com/duicikeyihangaolou/training-python/blob/master/doc/we-know-python.md#54-%E6%95%B0%E6%8D%AE%E5%88%86%E6%9E%90)
 
 #### 9.0.2 神经网络原理
 
-参考
-[神经网络原理](https://www.3blue1brown.com/lessons/neural-networks)。本课的排序网络就是这一讲里的小网络：3
+参考：[神经网络快速入门](https://gitee.com/duicikeyihangaolou/training-python/blob/master/doc/we-know-python.md#7-%E4%BA%BA%E5%B7%A5%E6%99%BA%E8%83%BD)，[神经网络原理](https://www.3blue1brown.com/lessons/neural-networks)。本课的排序网络就是这一讲里的小网络：3
 个特征进 8 个神经元，再汇成 1 个分数。
 
 ![Ranker：3 个输入神经元连到 8 个 Tanh 神经元，再汇成 1 个分数](./images/microservices/ranker-network.png)
@@ -2211,6 +2211,21 @@ y = b + w1·h1 + w2·h2 + … + w8·h8
 ```text
 tanh(x) = (eˣ − e⁻ˣ) / (eˣ + e⁻ˣ)
 ```
+
+常用的还有三个。Sigmoid 把加权和收进 0 到 1：
+
+```text
+sigmoid(x) = 1 / (1 + e⁻ˣ)
+```
+
+ReLU 只保留正的部分，负数变成 0。现在隐藏层最常见，正数那边梯度不会越传越小：
+
+```text
+ReLU(x) = max(0, x)
+```
+
+Softmax 放在最后一层，把一组分数收成加起来等于 1
+的比例，多分类时用来当各类的概率。本课只要一个分数，隐藏层用的是 Tanh。
 
 下一层再用同样的办法汇成一个分数。训练看分数和目标差多少，这个差叫损失；沿损失变小的方向改权重。
 
@@ -2555,7 +2570,7 @@ kubectl -n ms-lab exec deploy/ai-governor -- python -c \
 一次实测：`final_mse=0.000143`，reload 返回 `sha=fb0c684a30e9`、`generation=6`。推荐正文里
 `model_sha` 变成这个值，首位仍是 `sku-2`，分数变为 `0.8956`。`generation` 随已经加载过的次数加 1。
 
-演示完用种子 42 训回去并加载，下午的 `ranker_v2` 分数才回到 `0.887`。然后再查一次
+演示完用种子 42 训回去并加载，后面的 `ranker_v2` 分数才回到 `0.887`。然后再查一次
 `restartCount`，并再打一次推荐。
 
 ```bash
@@ -2646,6 +2661,22 @@ next_peak = forecast.tail(30)["yhat"].max()
 desired_replicas = math.ceil(next_peak / qps_per_pod * safety_factor)
 # 调用 K8s API 调整 Deployment replicas 或写 CRD
 ```
+
+`fit` 是用历史数据确定这条曲线的参数，广义上就是训练。这里没有神经网络，也没有 `backward`。Prophet
+把 QPS 看成一条缓慢变化的趋势，加上每天重复的起伏。
+
+- `DataFrame` 把时间和 QPS 排成 Prophet 规定的两列。`ds` 是时间，`y` 是那一刻的每秒请求数。
+- `Prophet(daily_seasonality=True)` 拟合时带上「一天之内的周期」，早高峰、晚高峰会按这个周期重复。
+- `m.fit(df)` 用已经拿到的历史点把这条曲线定下来。
+- `make_future_dataframe(periods=30, freq="min")` 在历史时间后面再加 30 个分钟点，往后看 30 分钟。
+- `predict` 对历史和这 30 分钟都给出预测。`yhat` 是预测的 QPS。
+- `tail(30)["yhat"].max()` 只看未来这 30 分钟里最高的预测值，当作下一阵高峰。
+- `ceil(next_peak / qps_per_pod * safety_factor)` 用高峰除以每个副本能扛的
+  QPS，再乘余量，向上取整，得到副本数。
+
+课堂上的 `/scale` 是同一套做法。历史只有十几分钟，凑不齐「每天一个周期」，所以
+[`app.py`](../demo/ms-lab/ai-governor/app.py) 里把 `daily_seasonality`
+关了，只拟合这段短历史的趋势。
 
 `qps_series` 不是 Prometheus 里的指标名。课堂上喂给 Prophet
 的，是网关请求计数器算出来的每秒请求数，查询写在
@@ -2845,10 +2876,27 @@ flowchart LR
 
 **多路召回合并**：热榜 + 向量相似 + 个性化 CF；每路配额，合并去重。
 
+召回是从全部商品里先捞回一小批可能值得排的候选，不是随机抽。名字来自检索里的
+recall：这一步宁可多捞，也不要把后面会排到前面的漏掉。本课只有热度这一路，代码是
+[`recall`](../demo/ms-lab/model-service/service.py)：按 `POP` 从高到低取前 12 个，也就是 `sku-1` 到
+`sku-12`。这 12 个才进入 [`features_for`](../demo/ms-lab/model-service/service.py) 和
+[`Ranker`](../demo/ms-lab/model-service/ranker.py)。[`rearrange`](../demo/ms-lab/model-service/service.py)
+再按分数留下 8 个。全场 20 个商品，没有全部送进网络。
+
 #### 11.1.2 方案：召回服务（Milvus 向量检索）与排序服务（ONNX 模型）调用链
 
+下面两段是示例，本仓库没有 Milvus，也没有 ONNX Runtime。
+
+向量召回把每件商品变成一串数，叫向量。用户也有一串数。`milvus.search` 在 `item_emb` 里找和
+`user_vector` 点积（`IP`）最大的 200 个，当作「和这个人最像」的候选。`nprobe`
+是检索时看多少个分桶，越大越准，也越慢。
+
+ONNX 是把已经训好的网络存成与框架无关的文件。`InferenceSession` 加载 `ranker_v1.onnx`，`sess.run`
+对这一批特征打分，再按分数从高到低排。本课排序不用这条路径，用的是 PyTorch 的
+[`Ranker.forward`](../demo/ms-lab/model-service/ranker.py)。
+
 ```python
-# 召回：向量近邻
+# 召回：向量近邻。示例，本课不运行。
 results = milvus.search(
     collection_name="item_emb",
     data=[user_vector],
@@ -2860,7 +2908,7 @@ candidate_ids = [h.id for h in results[0]]
 ```
 
 ```python
-# 排序：ONNX
+# 排序：ONNX。示例，本课不运行。
 import onnxruntime as ort
 sess = ort.InferenceSession("ranker_v1.onnx", providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
 scores = sess.run(None, {"features": batch_features})[0]
@@ -2876,7 +2924,17 @@ ranked = sorted(zip(candidate_ids, scores), key=lambda x: -x[1])
 
 #### 11.2.1 方案：Redis 缓存特征向量 + Caffeine 本地热点缓存
 
-多层缓存：
+本课没有这层缓存。每次推荐都在 [`features_for`](../demo/ms-lab/model-service/service.py)
+里用热度、`crc32` 和名单位置现算 3 个特征，再交给
+[`Ranker`](../demo/ms-lab/model-service/ranker.py)。
+
+仓库里的 Redis 用于库存幂等键和订单
+Outbox，不存特征向量。下面是商品量上来之后的一种做法，示例代码，本课不运行。
+
+先查本进程里的 Caffeine。最多留 1 万条，写入 30 秒后过期。没有再查 Redis。Redis 也没有，才去 Milvus
+或模型。本地缓存挡掉反复出现的热点用户，Redis 让多台机器共用同一份特征和召回结果。
+
+键要带模型版本：`emb:user:{id}:v{modelVer}`。`v2` 不会读到 `v1` 算出来的向量。
 
 ```text
 请求 → Caffeine（进程内热点用户/物品）→ Redis（特征向量、召回结果）→ Milvus/Model
@@ -2884,14 +2942,18 @@ ranked = sorted(zip(candidate_ids, scores), key=lambda x: -x[1])
 
 ```java
 LoadingCache<String, float[]> localEmb = Caffeine.newBuilder()
-    .maximumSize(10_000)
-    .expireAfterWrite(Duration.ofSeconds(30))
-    .build(key -> redisEmbeddingStore.get(key));
+    .maximumSize(10_000)                 // 进程内最多 1 万条
+    .expireAfterWrite(Duration.ofSeconds(30))  // 写入 30 秒后作废
+    .build(key -> redisEmbeddingStore.get(key)); // 本地没有则读 Redis
 ```
 
-**缓存 key 设计**：`emb:user:{id}:v{modelVer}` —— **带模型版本**，避免 v2 读到 v1 向量。
-
 #### 11.2.2 经验分享：缓存穿透导致模型服务崩溃的限流方案
+
+大量随机或已下线的 id 在 Caffeine 和 Redis 里都没有，请求会直接打到模型。缓存挡不住它们，GPU
+会被打满。本课没有这层缓存，也没有 GPU。下面是这种打法出现之后的挡法，示例，本课不运行。
+
+布隆过滤器或合法 id 名单先挡住不存在的
+id。空结果也短时间放进缓存，同一次不存在的查询不会反复打到模型。模型入口单独限流，超限就返回热榜。
 
 > **踩坑 Callout · 缓存穿透打爆模型**
 >
@@ -2907,15 +2969,45 @@ LoadingCache<String, float[]> localEmb = Caffeine.newBuilder()
 
 #### 11.3.1 方案：在网关层基于用户 ID 分流，对比推荐模型 v1/v2 的 CTR
 
-分流要**稳定**：同一用户始终进同一桶，否则污染实验。
+分流要稳定：同一个 `userId` 每次算出同一个桶。人如果这次进 v1、下次进
+v2，两边的点击就混在一起，实验就脏了。
+
+本课把这件事拆开。网关只负责把人分进桶，推荐服务按桶名取对应的 `.pt`。金丝雀决定进哪套
+Deployment，实验决定用哪套权重。
+
+[`AuthHeaderFilter`](../demo/ms-lab/gateway/src/main/java/com/mslab/gateway/AuthHeaderFilter.java)
+从 JWT 里取出 `userId`。请求已经带了 `X-Experiment` 就沿用；没带才分桶。实验桶是
+`(userId + ":exp").hashCode()` 对 100 取模，小于 50 写成 `ranker_v1`，否则写成 `ranker_v2`。后面的
+`:exp` 是盐，让这串哈希和金丝雀的哈希错开。金丝雀用的是不带盐的 `userId.hashCode()`，小于
+`canary.percent`（默认 10）才写成 `true`。两个头都写进继续往下的请求，并在 `beforeCommit`
+里写回响应，所以 `curl -D` 看得到。
+
+[`RecommendBffApplication`](../demo/ms-lab/recommend-bff/src/main/java/com/mslab/recommend/RecommendBffApplication.java)
+只看 `X-Canary` 选择 `recommend` 或 `recommend-canary`，把 `X-Experiment` 原样转给 Python。
+
+[`service.py` 的 `recommend`](../demo/ms-lab/model-service/service.py) 在头是 `ranker_v1` 或
+`ranker_v2` 时用它取对应的 `.pt`。别的值退回这套 Deployment 的默认实验：`MODEL_VERSION` 以 `2`
+结尾时是 `ranker_v2`，否则是 `ranker_v1`。打完分打一行 JSON，`type` 为 `ab_split`，里面有
+`user_id`、`experiment`、`model_version`、`items`。Prometheus 计数器 `recommend_requests_total`
+的标签是 `experiment`。本课记下的是推荐请求次数，点击和 GMV 要另接埋点。
+
+[`smoke-e2e.sh`](../demo/ms-lab/scripts/smoke-e2e.sh) 对 `u1` 到 `u100` 不带实验头打推荐。一次结果是
+`canary=13/100`，`ranker_v2` 51 人、`ranker_v1` 49 人。固定
+`X-Canary: false`、只改实验头时，首位分数不同，`model_version` 仍是
+`v1`。课堂命令和两份正文在本节后面的演示里。
+
+下面三行是同一思路的缩写，示例，本课不运行。`hashCode()` 对 100 取模得到 0 到
+99。同一用户每次哈希一样，所以桶不变。小于 50 进 `ranker_v1`，大约一半人。本课在用户名后面加了
+`:exp`，避免和 10% 金丝雀共用同一个哈希。`mutate().header(...)` 把实验名写进继续往下的请求。
 
 ```java
-int bucket = Math.floorMod(userId.hashCode(), 100);
-String exp = bucket < 50 ? "ranker_v1" : "ranker_v2";
+int bucket = Math.floorMod(userId.hashCode(), 100); // 0..99，同一 userId 每次相同
+String exp = bucket < 50 ? "ranker_v1" : "ranker_v2"; // 约 50/50
 exchange.getRequest().mutate().header("X-Experiment", exp).build();
 ```
 
-**指标**：曝光、点击、CTR、GMV；按 `X-Experiment` 标签进 Prometheus / 日志。
+曝光次数做分母、点击次数做分子，就是这个实验的点击率。按 `X-Experiment` 把两边的数分开，才能比 v1 和
+v2。本课没有点击日志，这条公式是指标定义。
 
 ```text
 ctr = clicks{exp="ranker_v2"} / impressions{exp="ranker_v2"}
@@ -2923,15 +3015,22 @@ ctr = clicks{exp="ranker_v2"} / impressions{exp="ranker_v2"}
 
 #### 11.3.2 方案：为推荐服务增加一个实验层并输出分流日志（20 分钟）
 
-**目标**：推荐链路打印 `userId, experiment, modelVersion, itemIds`；可用日志统计粗 CTR。
+**目标**：推荐链路打印 `userId, experiment, modelVersion, itemIds`；有点击埋点之后，可以用日志算粗
+CTR。
+
+前三步的代码已经在仓库里。第 4 步脚本打的是 100 个用户。第 5 步把 v2
+改成固定的差结果，本课没有做；两套训练目标本来就不同，分数差在本节演示里能看见。
 
 **步骤**：
 
-1. 在网关或推荐 BFF 增加稳定哈希分流，写入 `X-Experiment`。
-2. 推荐服务读取头，选择 v1/v2 模型（或 canary Service）。
-3. 结构化日志（JSON）输出分流字段与曝光物品。
-4. 用脚本模拟 1000 用户请求，确认桶大致 50/50（或你定的比例）。
-5. 故意让 v2 返回固定差结果，观察指标差异是否可见（课堂人造效应）。
+1. 网关按 `userId` 做稳定哈希，写入 `X-Experiment`。见
+   [`AuthHeaderFilter`](../demo/ms-lab/gateway/src/main/java/com/mslab/gateway/AuthHeaderFilter.java)。
+2. 推荐服务读这个头，选择 `ranker_v1` 或 `ranker_v2` 的权重。进哪套 Deployment 仍由 `X-Canary`
+   决定。见 [`service.py`](../demo/ms-lab/model-service/service.py) 的 `recommend`。
+3. 打分后打一行 JSON，`type` 为 `ab_split`，带上实验名和物品列表。
+4. [`smoke-e2e.sh`](../demo/ms-lab/scripts/smoke-e2e.sh) 打 `u1` 到 `u100`。验收是两桶都不少于 35
+   人。一次结果是 51 和 49。
+5. 把 v2 换成固定的差结果，看指标差是否看得出来。这一步本课不运行。
 
 **验收标准**：
 
@@ -2970,7 +3069,7 @@ ctr = clicks{exp="ranker_v2"} / impressions{exp="ranker_v2"}
 
 ### 演示
 
-午休后新开终端，先再 export 一次节点地址，再拿 `u1` 的 token。两次都固定 `X-Canary: false`，只改
+新开终端，先再 export 一次节点地址，再拿 `u1` 的 token。两次都固定 `X-Canary: false`，只改
 `X-Experiment`。两次的 `items[0].score` 应不同，`model_version` 都仍是 `v1`。第 9 节若没把种子改回
 42，`ranker_v2` 的 `model_sha` 和分数会对不上。
 
@@ -3676,7 +3775,7 @@ CREATE TABLE outbox (
 
 > **本班默认**：学员在 KubeClipper 集群的命名空间 `ms-lab`
 > 上对照「验收关键词」确认；讲师投屏同步演示。\
-> 跟做超时不阻塞下午进度。第一天排障对照 lab 实录；第二天踩坑写在对应节的演示里。
+> 跟做超时不阻塞后面的进度。第一天排障对照 lab 实录；第二天踩坑写在对应节的演示里。
 
 | 环节                   | 时长   | 章节    | 验收关键词（全员）        | 本班执行                 |
 | ---------------------- | ------ | ------- | ------------------------- | ------------------------ |
