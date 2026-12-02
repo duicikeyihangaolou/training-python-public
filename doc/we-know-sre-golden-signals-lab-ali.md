@@ -1,4 +1,4 @@
-# SRE 黄金指标 — lab 实录（ali-k8s-lab / k8s-lab）
+# SRE 黄金指标 — lab 实录（ali-k8s-lab / k8s-lab / ali-ms19）
 
 配套讲义：[`we-know-sre-golden-signals.md`](./we-know-sre-golden-signals.md)\
 配套代码：[`../demo/sre-golden-signals/`](../demo/sre-golden-signals/)
@@ -11,6 +11,7 @@
 | ------------- | ------------- | --------------- | ---------------- | -------- | ---------- |
 | ali-k8s-lab   | `ali-k8s-lab` | `8.130.175.43`  | `172.25.209.127` | 大陆 ECS | 2026-08-27 |
 | k8s-lab（HK） | `k8s-lab`     | `47.83.175.124` | `172.31.246.190` | 香港 ECS | 2026-08-27 |
+| ali-ms19      | `ali-ms19`    | `8.130.166.135` | `172.25.209.137` | 大陆 ECS | 2026-12-02 |
 
 下文命令中 **`$NODE` = 该机器 eth0 内网 IP**；rsync / ssh 别名按上表替换。
 
@@ -38,6 +39,7 @@
 | 本机 / WSL 上课  | 讲义正文 + Demo；踩坑见讲义 [附录 H](./we-know-sre-golden-signals.md#h-lab-ali-实录ali-k8s) / lab §9              |
 | ali-k8s-lab 备课 | 全文；课堂实验从 §5 起                                                                                            |
 | k8s-lab（香港）  | 全文；§1 用**默认**下载源（勿 `KC_REGION=cn`）；其余与 ali-k8s-lab 相同，见 [§14](#14-k8s-lab香港实录-2026-08-27) |
+| ali-ms19         | 机器上已有 KC + K8s；只复跑大屏见 [§15](#15-2026-12-02-ali-ms19-大屏复跑)，不必重做 §0–§4 |
 
 ---
 
@@ -334,7 +336,7 @@ ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 -L 9093:127.0.0.1:9093 k8s-lab
 
 #### Demo B — Grafana（第 9 课）
 
-**URL**：`:3000/d/sre-golden-signals/sre-golden-signals`
+**URL**：`:3000/d/sre-golden-signals/sre-golden-signals`。首次登录若出现 **Update your password**，点 **Skip**，账号仍是 admin / admin。
 
 **配合终端**：`loadgen --qps 10 --seconds 300`
 
@@ -343,7 +345,7 @@ ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 -L 9093:127.0.0.1:9093 k8s-lab
 | **Traffic — QPS by method** | GET/POST 随 loadgen 上升（**T**）             |
 | **Errors — Error Rate**     | 红色告警线 **5%**；chaos 注入后应越过         |
 | **Latency — P50/P95/P99**   | P95 常用作 SLO；`latency-ms=800` 注入后应抬升 |
-| **Saturation — Host CPU %** | 基础设施饱和度；本 demo 通常 10–30%           |
+| **Saturation — Host CPU %** | 主机 CPU，水平线 **70% / 90%**；8 vCPU 空载常见 10–30% |
 
 **课堂要点**：Grafana 给值班/业务看「一屏四信号」；Prometheus Graph 给 SRE 查数——同一套
 metrics，两种视角。
@@ -479,7 +481,7 @@ curl -s -u admin:admin 'http://127.0.0.1:3000/api/datasources'
 - 文件夹 **SRE**，看板 **SRE Golden Signals**（uid `sre-golden-signals`）
 - 数据源 **Prometheus** → `http://prometheus:9090`，`isDefault: true`
 - UI：`http://<公网IP>:3000/d/sre-golden-signals/sre-golden-signals`（需安全组放行 3000，或 SSH
-  隧道）
+  隧道）。首次登录点 **Skip** 跳过改密码。
 
 ---
 
@@ -811,3 +813,50 @@ firing。
 | 根盘 | ~13G 已用 / 99G                             |
 
 **结论**：香港 ECS 走默认 KubeClipper 下载源即可；讲义 Demo A/B/C + AIOps 全链路在 k8s-lab 通过。
+
+---
+
+## 15. 2026-12-02 ali-ms19 大屏复跑
+
+机器上 **已经有** KubeClipper（`:80` / `:8080`）和 K8s（节点 `alims19`，**v1.37.0** Ready）。本次只复跑讲义第 **6 / 8 / 9** 课：Node Exporter、Demo API、Prometheus、Grafana 四面板。未重装 KC，未跑 Demo C / AIOps。
+
+| 项 | 实测 |
+| --- | --- |
+| SSH | `ali-ms19` → `8.130.166.135`，内网 `172.25.209.137` |
+| 规格 | 4 vCPU / 14 GiB / 根盘约 59G（当时剩余约 33G） |
+| Docker | `docker.io` **29.1.3**，原先 **没有** `docker compose` |
+| Compose | `apt-get -y -o Dpkg::Options::="--force-confold" install docker-compose-v2` → **2.40.3** |
+| containerd | `/etc/containerd/config.toml` md5 安装前后都是 `66f0d0036cb0044961061c3dc3919421`；节点仍 Ready |
+
+### 15.1 拉栈
+
+Docker Hub `registry-1.docker.io` **i/o timeout**。按 §4.1 写入 `registry-mirrors` 后，从 `docker.m.daocloud.io` 预拉并 `docker tag`：`grafana/grafana:11.2.0`、`prom/prometheus:v2.54.1`、`prom/alertmanager:v0.27.0`、`prom/node-exporter:v1.8.2`、`python:3.12-slim`。
+
+`docker compose up -d --build` 提示 Bake/buildx 未安装，自动改用默认 builder，构建成功。API 的 pip 走官方 PyPI，约 **11 分钟**（约 16–25 KB/s）装完，**未改** `api/Dockerfile`。赶时间可按 §4.1 加阿里云 pip 源。
+
+API 仍映射 **8088→8080**（KC 占着 8080）。
+
+### 15.2 采集与四信号
+
+单路 `loadgen --qps 10` 约 60s 后：
+
+| 检查 | 结果 |
+| --- | --- |
+| Targets | `api` / `node` / `prometheus` 全 **UP**（刚启动时 `api` 会短暂 `unknown`，等一个 scrape 周期） |
+| Node Exporter | `:9100/metrics` 含 `node_cpu_seconds_total` |
+| Demo API | `:8088/health` → `{"status":"ok"}`，打流后 `http_requests_total` 增加 |
+| Traffic | GET ≈ **4.27/s**，POST ≈ **2.00/s** |
+| Errors | ≈ **2.1%**（默认注入 2%，低于 5% 红线） |
+| Latency P95 | ≈ **0.143 s** |
+| Saturation CPU | ≈ **48%**（4 vCPU 且已跑 K8s，高于 8 vCPU lab 常见的 10–30%） |
+
+Prometheus Graph 执行 `sum by (method) (rate(http_requests_total{job="api"}[1m]))`：**2** 条序列，GET/POST 随打流抬升。
+
+### 15.3 Grafana 界面
+
+- 文件夹 **SRE**，看板 uid `sre-golden-signals`，数据源 Prometheus `http://prometheus:9090` 且为默认。
+- 浏览器经 SSH 隧道打开。登录 admin/admin 后先出现 **Update your password**，点 **Skip** 进入首页，再打开四面板。
+- Traffic（GET/POST）、Errors（贴在 0% 附近、5% 红线以下）、Latency（P50/P95/P99）、Saturation 都有曲线。
+- Saturation 面板原先只配了 70/90 阈值、**不画水平线**（Grafana 11 默认 `thresholdsStyle` 为 off）。已在 `grafana/dashboards/golden-signals.json` 加上 `thresholdsStyle: line+area`。重启 Grafana 后再看：橙线 **70%**、红线 **90%** 可见。Errors 的 **5%** 红线原本就有。
+
+**结论**：exporter、应用、Prometheus Targets/Graph、Grafana 四面板在 ali-ms19 上跑通。相对旧实录多两步：先装 `docker-compose-v2`，Hub 超时则走 DaoCloud 预拉。

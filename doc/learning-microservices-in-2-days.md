@@ -157,6 +157,8 @@ http://${MS_LAB_HOST}:30891            → Jaeger UI
 3. [云原生和 Istio 实践](https://gitee.com/duicikeyihangaolou/lab-istio/blob/master/doc/istio-best-practices.md)
 4. [机器学习](https://blog.wuwenxiang.net/Machine-Learning)
 5. [神经网络原理](https://www.3blue1brown.com/lessons/neural-networks)，[PyTorch 小网络](https://docs.pytorch.org/tutorials/beginner/blitz/neural_networks_tutorial.html)，[BentoML 封装](https://docs.bentoml.com/en/latest/get-started/hello-world.html)
+6. [AI 运维](https://gitee.com/duicikeyihangaolou/lab-ai/blob/master/docs/aiops.md)
+7. [SRE 黄金信号](https://gitee.com/duicikeyihangaolou/training-python/blob/master/doc/we-know-sre-golden-signals.md)
 
 [返回总览](#总览)
 

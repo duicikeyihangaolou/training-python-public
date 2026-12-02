@@ -99,6 +99,9 @@
               { "color": "orange", "value": 70 },
               { "color": "red", "value": 90 }
             ]
+          },
+          "custom": {
+            "thresholdsStyle": { "mode": "line+area" }
           }
         },
         "overrides": []

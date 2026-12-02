@@ -1282,7 +1282,7 @@ Grafana 后，团队能 **共识排障**（不用每人自己拼查询）。
 **要带走的结论**：Grafana 是 PromQL 的展示层，不替代采集；好看板 = 一屏四信号 +
 清晰阈值，而不是指标堆砌。告警闭环仍在第 11 课 Demo C。
 
-栈启动后，登录 http://localhost:3000 （admin/admin）。各页面演示重点见 lab 实录
+栈启动后，登录 http://localhost:3000 （admin/admin）。若出现 **Update your password**，点 **Skip**，账号仍是 admin / admin。各页面演示重点见 lab 实录
 [§5.1](./we-know-sre-golden-signals-lab-ali.md#51-web-页面演示指南demo-看什么)。
 
 1. 左侧 **Dashboards** → 文件夹 **SRE** → **SRE Golden Signals**
@@ -2017,11 +2017,12 @@ topk(
 **已从 lab 提炼进讲义的通用踩坑**（无需读 lab 也知道）：
 
 - Demo API 宿主机 **8088**（避开 KC `:8080`）
+- Grafana 首次登录若出现 **Update your password**，点 **Skip**（仍是 admin / admin）
 - Alertmanager → 宿主机 webhook：`host.docker.internal:host-gateway`
 - webhook 启动：`PYTHONUNBUFFERED=1 python3 -u webhook_receiver.py`
 - `HighErrorRate` 约 **30s `for` + 评估延迟 → ~40s firing**
 
-**保留在 lab 的细节**：KC/K8s 版本号、公网 IP、GLM 实测 JSON、`pkill` 误杀 SSH、`pause` 镜像源等。
+**保留在 lab 的细节**：KC/K8s 版本号、公网 IP、GLM 实测 JSON、`pkill` 误杀 SSH、`pause` 镜像源等。已有 KC 的 **ali-ms19** 只复跑大屏（第 6 / 8 / 9 课）见 lab [§15](./we-know-sre-golden-signals-lab-ali.md#15-2026-12-02-ali-ms19-大屏复跑)。
 
 ---
 
