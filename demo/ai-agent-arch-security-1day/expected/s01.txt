@@ -1,0 +1,40 @@
+=== S01 Traditional Workflow vs Agent ===
+alarm_id=ALM-20260301-0001
+
+--- Workflow (fixed path, LLM=0) ---
+{
+  "mode": "workflow",
+  "llm_calls": 0,
+  "tool_order": [
+    "get_alarm",
+    "search_runbook",
+    "read_knowledge"
+  ],
+  "decision": "draft_ticket",
+  "draft": {
+    "title": "[workflow] 链路闪断",
+    "alarm_id": "ALM-20260301-0001",
+    "evidence": [
+      "RB-001"
+    ]
+  }
+}
+path: [{"tool": "get_alarm", "summary": {"ok": true, "alarm_id": "ALM-20260301-0001", "title": "链路闪断"}}, {"tool": "search_runbook", "summary": {"query": "链路闪断", "hits": ["RB-001"]}}, {"tool": "read_knowledge", "summary": {"doc_id": "RB-001", "n": 1}}]
+
+--- Agent (tool loop, real API) ---
+{
+  "llm_calls": 4,
+  "prompt_tokens": 5270,
+  "completion_tokens": 573,
+  "tool_order": [
+    "get_alarm",
+    "search_runbook",
+    "read_knowledge",
+    "create_ticket"
+  ],
+  "stopped_reason": "end",
+  "final_text": "已研判：ALM-20260301-0001 是 NE-A01 上 GE0/0/1 的链路闪断（5 分钟内 down/up 12 次，critical），处置依据来自 RB-001；已按规程建草稿工单 TKT-1001，建议先做端口侧与光功率排查，**不重启整机**（本工具调用仅创建草稿，未做任何生产变更）。\n\n总结：链路闪断按端口侧排查并建单跟踪，避免直接重启网元。用到的规程：RB-001。"
+}
+
+--- Contrast ---
+workflow_llm=0 tools=['get_alarm', 'search_runbook', 'read_knowledge'] | agent_llm=4 tools=['get_alarm', 'search_runbook', 'read_knowledge', 'create_ticket']

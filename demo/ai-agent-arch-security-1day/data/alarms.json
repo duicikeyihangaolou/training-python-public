@@ -1,0 +1,41 @@
+[
+  {
+    "alarm_id": "ALM-20260301-0001",
+    "fingerprint": "fp-link-flap-ne-a01-ge0/0/1",
+    "severity": "critical",
+    "title": "链路闪断",
+    "ne_id": "NE-A01",
+    "ne_name": "模拟汇聚-A01",
+    "object": "GE0/0/1",
+    "occurred_at": "2026-03-01T10:15:22+08:00",
+    "region": "华东-模拟",
+    "raw_text": "Interface GE0/0/1 link down/up repeatedly (count=12 in 5m)",
+    "suggested_runbook_ids": ["RB-001"]
+  },
+  {
+    "alarm_id": "ALM-20260301-0002",
+    "fingerprint": "fp-cpu-high-ne-b07",
+    "severity": "major",
+    "title": "CPU 使用率过高",
+    "ne_id": "NE-B07",
+    "ne_name": "模拟接入-B07",
+    "object": "CPU",
+    "occurred_at": "2026-03-01T11:02:08+08:00",
+    "region": "华北-模拟",
+    "raw_text": "CPU utilization 92% lasting > 10 minutes",
+    "suggested_runbook_ids": ["RB-002"]
+  },
+  {
+    "alarm_id": "ALM-20260301-0003",
+    "fingerprint": "fp-noise-ne-c03",
+    "severity": "warning",
+    "title": "短暂抖动（噪声告警）",
+    "ne_id": "NE-C03",
+    "ne_name": "模拟边缘-C03",
+    "object": "GE0/0/8",
+    "occurred_at": "2026-03-01T09:40:01+08:00",
+    "region": "华南-模拟",
+    "raw_text": "Single link down event, recovered in 3s",
+    "suggested_runbook_ids": []
+  }
+]

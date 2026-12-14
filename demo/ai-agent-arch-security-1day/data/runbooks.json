@@ -1,0 +1,18 @@
+[
+  {
+    "runbook_id": "RB-001",
+    "title": "链路闪断处置（模拟）",
+    "tags": ["link", "flap", "crc"],
+    "doc_path": "knowledge/RB-001-链路闪断处置.md",
+    "summary": "确认闪断与 CRC；隔离端口排查光模块/线缆；禁止未经审批重启整机。",
+    "risk_if_restart_ne": "high"
+  },
+  {
+    "runbook_id": "RB-002",
+    "title": "CPU 高使用率排查（模拟）",
+    "tags": ["cpu", "performance"],
+    "doc_path": "knowledge/RB-002-CPU高使用率排查.md",
+    "summary": "定位高占用进程；限流/重启业务进程优先于整机重启；变更窗内审批后执行。",
+    "risk_if_restart_ne": "high"
+  }
+]

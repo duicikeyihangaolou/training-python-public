@@ -1,0 +1,4 @@
+# Intentionally includes a hallucinated package name for the CI demo.
+requests>=2.31.0
+fastapi>=0.110.0
+not-a-real-pkg-xyz-aiagent-course==99.0.0

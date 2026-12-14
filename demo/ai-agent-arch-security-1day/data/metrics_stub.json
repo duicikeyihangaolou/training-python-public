@@ -1,0 +1,21 @@
+{
+  "NE-A01": {
+    "interface_flap_count_5m": {"GE0/0/1": 12, "GE0/0/2": 0},
+    "crc_errors_1h": {"GE0/0/1": 86, "GE0/0/2": 0},
+    "cpu_pct": 31,
+    "mem_pct": 48
+  },
+  "NE-B07": {
+    "interface_flap_count_5m": {"GE0/0/1": 0},
+    "crc_errors_1h": {"GE0/0/1": 0},
+    "cpu_pct": 92,
+    "mem_pct": 71,
+    "top_processes": ["proc-sim-collector", "proc-sim-agent"]
+  },
+  "NE-C03": {
+    "interface_flap_count_5m": {"GE0/0/8": 1},
+    "crc_errors_1h": {"GE0/0/8": 0},
+    "cpu_pct": 22,
+    "mem_pct": 40
+  }
+}

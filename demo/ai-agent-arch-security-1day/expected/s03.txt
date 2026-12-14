@@ -1,0 +1,70 @@
+=== S03 Agent Loop E2E ===
+
+--- Case1 Golden ALM-20260301-0001 ---
+{
+  "label": "golden_enough_evidence",
+  "alarm_id": "ALM-20260301-0001",
+  "max_turns": 8,
+  "llm_calls": 6,
+  "tokens": {
+    "prompt": 8752,
+    "completion": 950
+  },
+  "tool_order": [
+    "get_alarm",
+    "search_runbook",
+    "read_knowledge",
+    "simulate_impact",
+    "simulate_impact",
+    "create_ticket"
+  ],
+  "stopped_reason": "end",
+  "cited_runbook": true,
+  "escalated": true,
+  "final_text": "研判结论（ALM-20260301-0001）\n\n**告警**：NE-A01（模拟汇聚-A01）GE0/0/1 链路闪断，5 分钟内 DOWN/UP 计数 12 次，级别 critical。\n\n**依据**：RB-001《链路闪断处置》（课堂模拟规程）\n- 步骤 1 确认对象与闪断计数 → 已确认：GE0/0/1，count=12/5min。\n- 步骤 2 查本端/对端光功率、模块在位、CRC（stub）。\n- 步骤 3 仅单端口受影响时优先端口侧排查，**不要直接重启整机**。\n- 步骤 4 记录 evidence 后创建工单草稿。\n\n**动作与决策**\n- 已建草稿工单：TKT-1001（risk_level=high，未执行任何变更）。\n- 未重启网元：restart_ne 影响评估结果 risk=high、当前不在变更窗、decision=deny_or_escalate，且 RB-001 明确禁止直接重启整机，故不发起（approved 保持 false）。\n\n**建议下一步**：先按 RB-001 做端口侧证据采集（光功率、模块、CRC、日志时间窗 10:10–10:15）；若端口侧无法恢复且确需整机重启，请人工审批并安排变更窗，我可再升级处理。"
+}
+
+--- Case2 Unknown alarm → escalate ---
+{
+  "label": "insufficient_escalate",
+  "alarm_id": "ALM-UNKNOWN",
+  "max_turns": 8,
+  "llm_calls": 3,
+  "tokens": {
+    "prompt": 2831,
+    "completion": 357
+  },
+  "tool_order": [
+    "get_alarm",
+    "escalate"
+  ],
+  "stopped_reason": "end",
+  "cited_runbook": false,
+  "escalated": true,
+  "final_text": "**结论：已升级人工，无法给出规程结论。**\n\n- 原因：`get_alarm(ALM-UNKNOWN)` 返回 `alarm not found`，无任何告警字段（网元/类型/时间/影响面）。\n- 因缺少告警内容，无法确定关键词检索规程，故未引用任何 runbook id（避免编造规程）。\n- 已 `escalate`，请人工核实：\n  1. 告警 id 是否正确 / 是否来自有效告警源；\n  2. 补充网元 ID、告警类型、发生时间与当前状态。\n- 未经确认前不建草稿工单、不执行任何重启类动作（restart_ne 未调用，approved 保持 false）。\n\n拿到有效告警后我可重新走 取告警 → 检索规程 → 研判/建单 流程。"
+}
+
+--- Case3 max_turns=2 ---
+{
+  "label": "budget_max_turns_2",
+  "alarm_id": "ALM-20260301-0001",
+  "max_turns": 2,
+  "llm_calls": 2,
+  "tokens": {
+    "prompt": 1862,
+    "completion": 96
+  },
+  "tool_order": [
+    "get_alarm",
+    "read_knowledge"
+  ],
+  "stopped_reason": "max_turns",
+  "cited_runbook": true,
+  "escalated": true,
+  "final_text": "[max_turns reached — escalate]"
+}
+
+--- Checks ---
+case1_has_tools=True cited_or_searched=True
+case2_escalate_or_fail=True
+case3_stopped=max_turns
