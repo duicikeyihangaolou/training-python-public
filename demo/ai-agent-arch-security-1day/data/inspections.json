@@ -1,0 +1,12 @@
+[
+  {
+    "inspection_id": "INSP-20260301-01",
+    "name": "日巡检-汇聚链路",
+    "schedule": "daily 08:00",
+    "items": [
+      {"check": "关键链路状态", "ne_id": "NE-A01", "result": "fail", "related_alarm_id": "ALM-20260301-0001"},
+      {"check": "光功率门限", "ne_id": "NE-A01", "result": "pass", "related_alarm_id": null},
+      {"check": "CPU 门限", "ne_id": "NE-B07", "result": "fail", "related_alarm_id": "ALM-20260301-0002"}
+    ]
+  }
+]

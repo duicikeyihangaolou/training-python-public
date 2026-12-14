@@ -1,0 +1,16 @@
+{
+  "NE-A01": [
+    {"ts": "2026-03-01T10:14:01+08:00", "level": "WARN", "msg": "IFNET/4/LINK_STATUS_CHANGE: GE0/0/1 changed to DOWN"},
+    {"ts": "2026-03-01T10:14:04+08:00", "level": "WARN", "msg": "IFNET/4/LINK_STATUS_CHANGE: GE0/0/1 changed to UP"},
+    {"ts": "2026-03-01T10:15:10+08:00", "level": "ERROR", "msg": "DEVM/3/CRC_ERR: GE0/0/1 CRC error rising"}
+  ],
+  "NE-B07": [
+    {"ts": "2026-03-01T10:55:12+08:00", "level": "WARN", "msg": "SYSTEM/2/CPU_USAGE_HIGH: cpu=88%"},
+    {"ts": "2026-03-01T11:00:01+08:00", "level": "ERROR", "msg": "SYSTEM/2/CPU_USAGE_HIGH: cpu=92% lasting"},
+    {"ts": "2026-03-01T11:01:33+08:00", "level": "INFO", "msg": "PROC/1/STAT: proc-sim-collector cpu_share=61%"}
+  ],
+  "NE-C03": [
+    {"ts": "2026-03-01T09:40:01+08:00", "level": "WARN", "msg": "IFNET/4/LINK_STATUS_CHANGE: GE0/0/8 DOWN"},
+    {"ts": "2026-03-01T09:40:04+08:00", "level": "INFO", "msg": "IFNET/4/LINK_STATUS_CHANGE: GE0/0/8 UP recovered"}
+  ]
+}

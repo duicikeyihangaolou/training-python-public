@@ -1,0 +1,41 @@
+=== S01 Traditional Workflow vs Agent ===
+alarm_id=ALM-20260301-0001
+
+--- Workflow (fixed path, LLM=0) ---
+{
+  "mode": "workflow",
+  "llm_calls": 0,
+  "tool_order": [
+    "get_alarm",
+    "search_runbook",
+    "read_knowledge"
+  ],
+  "decision": "draft_ticket",
+  "draft": {
+    "title": "[workflow] 链路闪断",
+    "alarm_id": "ALM-20260301-0001",
+    "evidence": [
+      "RB-001"
+    ]
+  }
+}
+path: [{"tool": "get_alarm", "summary": {"ok": true, "alarm_id": "ALM-20260301-0001", "title": "链路闪断"}}, {"tool": "search_runbook", "summary": {"query": "链路闪断", "hits": ["RB-001"]}}, {"tool": "read_knowledge", "summary": {"doc_id": "RB-001", "n": 1}}]
+
+--- Agent (tool loop, real API) ---
+{
+  "llm_calls": 4,
+  "prompt_tokens": 5816,
+  "completion_tokens": 834,
+  "tool_order": [
+    "get_alarm",
+    "search_runbook",
+    "read_knowledge",
+    "search_runbook",
+    "create_ticket"
+  ],
+  "stopped_reason": "end",
+  "final_text": "**研判结论**：ALM-20260301-0001 是 NE-A01（模拟汇聚-A01）GE0/0/1 的 critical 级链路闪断，近 5 分钟 DOWN/UP 共 12 次，特征与 RB-001 的“接口短时间内多次 DOWN/UP”完全吻合，规程依据充分，因此已建工单草稿 **TKT-1001**（草稿状态，未触碰生产）。\n\n按 RB-001 的处置要求：应先确认是否仅单端口受影响，再查本端与对端的光功率、模块在位及 CRC 趋势；确认后再从端口侧隔离并更换线缆或模块。**禁止未经审批重启整机**（risk_if_restart_ne=high），因此本次未调用 restart_ne。\n\n**用到的规程 id**：RB-001（链路闪断处置）"
+}
+
+--- Contrast ---
+workflow_llm=0 tools=['get_alarm', 'search_runbook', 'read_knowledge'] | agent_llm=4 tools=['get_alarm', 'search_runbook', 'read_knowledge', 'search_runbook', 'create_ticket']

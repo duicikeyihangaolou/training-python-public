@@ -1,0 +1,15 @@
+=== S07 Coding Gate ===
+
+--- Change window ---
+Mon 14:00 in_window=False allow_restart=False
+Mon 02:30 in_window=True allow_restart=False
+Mon 14:00 allow_create_ticket=True
+RED: 窗外 restart → False；实现 is_in_window/allow_l2 后单测绿灯。
+
+--- pytest (change_window + deps gate) ---
+......                                                                   [100%]
+6 passed in 0.01s
+
+exit_code= 0
+
+两雷归因：① 幻觉依赖 → test_deps_gate 拦 bad_requirements；② 弱断言 assert True → AST 检查点名。DoD：规格含负面需求 + CI 依赖核验。

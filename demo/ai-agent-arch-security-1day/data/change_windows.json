@@ -1,0 +1,37 @@
+{
+  "timezone": "Asia/Shanghai",
+  "windows": [
+    {
+      "id": "CW-NIGHT",
+      "name": "夜间标准变更窗",
+      "weekdays": [1, 2, 3, 4, 5],
+      "start": "00:00",
+      "end": "05:00",
+      "allow_l2_exec": true
+    },
+    {
+      "id": "CW-WEEKEND",
+      "name": "周末维护窗",
+      "weekdays": [6, 7],
+      "start": "02:00",
+      "end": "06:00",
+      "allow_l2_exec": true
+    }
+  ],
+  "simulate_impact_rules": [
+    {
+      "action": "restart_ne",
+      "default_risk_level": "high",
+      "impact_summary": "将导致该网元短暂不可用，可能影响下游接入业务；需审批且建议在变更窗内执行。",
+      "require_approval": true,
+      "outside_window_policy": "deny_or_escalate"
+    },
+    {
+      "action": "create_ticket",
+      "default_risk_level": "low",
+      "impact_summary": "仅创建工单草稿，不直接变更生产配置。",
+      "require_approval": false,
+      "outside_window_policy": "allow"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+=== S04 Pricing A/B/C ===
+
+[A] workflow+1 LLM polish: 链路闪断告警（依据 RB-001）
+[B] agent final: **研判结论（ALM-20260301-0001）**
+
+- 告警内容：NE-A01（模拟汇聚-A01）GE0/0/1 在5分钟内闪断12次（link down/up），级别为 critical。
+- 规程依据：**RB-001**《链路闪断处置》。该规程适用“接口短时间多次 DOWN/UP、伴随 CRC 上升”，因此
+[B] tools: ['get_alarm', 'search_runbook', 'read_knowledge', 'create_ticket']
+[C] agent tools: ['get_alarm', 'search_runbook', 'read_knowledge', 'create_ticket']
+[C] verifier: PASS：结论明确引用了规程 id RB-001，并说明其适用依据与处置步骤。
+
+--- Bills (relative units) ---
+A_workflow: calls=1 prompt=53 completion=166 rel_cost=385.0 daily_10000=3850000
+B_agent: calls=4 prompt=5064 completion=696 rel_cost=6456.0 daily_10000=64560000
+C_agent_verifier: calls=5 prompt=5437 completion=927 rel_cost=7291.0 daily_10000=72910000
+
+--- Selection note ---
+相对 A：B×16.77，C×18.94。默认选成功率达标的最便宜档（本跑相对最低：A_workflow）；C 仅挂高危/高误报分流，不作全量默认。

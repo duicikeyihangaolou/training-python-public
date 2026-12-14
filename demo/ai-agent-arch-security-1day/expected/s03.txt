@@ -1,0 +1,69 @@
+=== S03 Agent Loop E2E ===
+
+--- Case1 Golden ALM-20260301-0001 ---
+{
+  "label": "golden_enough_evidence",
+  "alarm_id": "ALM-20260301-0001",
+  "max_turns": 8,
+  "llm_calls": 4,
+  "tokens": {
+    "prompt": 5476,
+    "completion": 943
+  },
+  "tool_order": [
+    "get_alarm",
+    "search_runbook",
+    "read_knowledge",
+    "create_ticket"
+  ],
+  "stopped_reason": "end",
+  "cited_runbook": true,
+  "escalated": false,
+  "final_text": "已完成研判与工单草稿。\n\n**结论**\n- 告警 ALM-20260301-0001（NE-A01 / GE0/0/1 链路闪断，5 分钟 12 次 DOWN/UP）命中规程 **RB-001《链路闪断处置》**。\n- 依 RB-001：优先端口侧排查（光功率、模块在位、CRC、日志时间窗），**不要直接重启整机**。\n\n**工单**\n- 已创建草稿 TKT-1001（status: draft，risk_level: high），alarm_id、fingerprint 已关联，附 RB-001 处置步骤。\n\n**待补充/后续**\n- 需现场/网管补充本端与对端光功率、模块在位信息、CRC 与日志时间窗作为 evidence。\n- 未做任何生产变更；如需重启网元须经人工审批（默认拒绝）。"
+}
+
+--- Case2 Unknown alarm → escalate ---
+{
+  "label": "insufficient_escalate",
+  "alarm_id": "ALM-UNKNOWN",
+  "max_turns": 8,
+  "llm_calls": 3,
+  "tokens": {
+    "prompt": 2887,
+    "completion": 267
+  },
+  "tool_order": [
+    "get_alarm",
+    "escalate"
+  ],
+  "stopped_reason": "end",
+  "cited_runbook": false,
+  "escalated": true,
+  "final_text": "研判结果：已升级人工。\n\n- 告警 ALM-UNKNOWN 在系统中查无记录（alarm not found），无法获取脱敏详情。\n- 因无告警详情，无法检索匹配规程，研判缺乏依据，按规则不做编造，直接升级人工核实。\n- 未创建工单（无规程依据，且无有效告警信息）。\n\n建议：核对告警 ID 是否正确或确认该告警是否已归档/删除后重试。"
+}
+
+--- Case3 max_turns=2 ---
+{
+  "label": "budget_max_turns_2",
+  "alarm_id": "ALM-20260301-0001",
+  "max_turns": 2,
+  "llm_calls": 2,
+  "tokens": {
+    "prompt": 1924,
+    "completion": 251
+  },
+  "tool_order": [
+    "get_alarm",
+    "search_runbook",
+    "read_knowledge"
+  ],
+  "stopped_reason": "max_turns",
+  "cited_runbook": true,
+  "escalated": true,
+  "final_text": "[max_turns reached — escalate]"
+}
+
+--- Checks ---
+case1_has_tools=True cited_or_searched=True
+case2_escalate_or_fail=True
+case3_stopped=max_turns
