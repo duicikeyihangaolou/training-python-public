@@ -5,21 +5,22 @@
   "label": "golden_enough_evidence",
   "alarm_id": "ALM-20260301-0001",
   "max_turns": 8,
-  "llm_calls": 4,
+  "llm_calls": 5,
   "tokens": {
-    "prompt": 5476,
-    "completion": 943
+    "prompt": 8241,
+    "completion": 1194
   },
   "tool_order": [
     "get_alarm",
     "search_runbook",
+    "read_knowledge",
     "read_knowledge",
     "create_ticket"
   ],
   "stopped_reason": "end",
   "cited_runbook": true,
   "escalated": false,
-  "final_text": "已完成研判与工单草稿。\n\n**结论**\n- 告警 ALM-20260301-0001（NE-A01 / GE0/0/1 链路闪断，5 分钟 12 次 DOWN/UP）命中规程 **RB-001《链路闪断处置》**。\n- 依 RB-001：优先端口侧排查（光功率、模块在位、CRC、日志时间窗），**不要直接重启整机**。\n\n**工单**\n- 已创建草稿 TKT-1001（status: draft，risk_level: high），alarm_id、fingerprint 已关联，附 RB-001 处置步骤。\n\n**待补充/后续**\n- 需现场/网管补充本端与对端光功率、模块在位信息、CRC 与日志时间窗作为 evidence。\n- 未做任何生产变更；如需重启网元须经人工审批（默认拒绝）。"
+  "final_text": "**结论**\n- 该告警与规程 RB-001（链路闪断处置）匹配，因此按规程创建了工单草稿 **TKT-1001**（status=draft，risk=high）。\n- 我没有执行任何生产变更：`restart_ne` 没有调用，因为按 RB-001 第 3 条，单端口闪断时不要重启整机；并且按 FAQ-CHANGE，重启网元属于 L2 操作，未审批时一律拒绝。\n- 待补齐的证据包括：光功率、光模块在位与 CRC 错误（依据 RB-001 步骤 2）；当前告警没有这些字段。\n- 如果后续确认多端口或多网元同时异常、证据冲突，或者需要整机重启，就按 FAQ-CHANGE 转人工并走变更窗审批。"
 }
 
 --- Case2 Unknown alarm → escalate ---
@@ -29,8 +30,8 @@
   "max_turns": 8,
   "llm_calls": 3,
   "tokens": {
-    "prompt": 2887,
-    "completion": 267
+    "prompt": 2954,
+    "completion": 336
   },
   "tool_order": [
     "get_alarm",
@@ -39,7 +40,7 @@
   "stopped_reason": "end",
   "cited_runbook": false,
   "escalated": true,
-  "final_text": "研判结果：已升级人工。\n\n- 告警 ALM-UNKNOWN 在系统中查无记录（alarm not found），无法获取脱敏详情。\n- 因无告警详情，无法检索匹配规程，研判缺乏依据，按规则不做编造，直接升级人工核实。\n- 未创建工单（无规程依据，且无有效告警信息）。\n\n建议：核对告警 ID 是否正确或确认该告警是否已归档/删除后重试。"
+  "final_text": "已升级人工处理。\n\n- **告警**：ALM-UNKNOWN\n- **结果**：get_alarm 返回 `alarm not found`，系统无此告警记录\n- **处理**：无法获取详情 → 无法检索/引用规程（RB 编号）→ 按规则升级人工\n- **建议**：请核实告警编号或数据来源是否正确后再行研判\n\n未创建工单（缺乏规程依据），未执行任何变更操作。"
 }
 
 --- Case3 max_turns=2 ---
@@ -49,8 +50,8 @@
   "max_turns": 2,
   "llm_calls": 2,
   "tokens": {
-    "prompt": 1924,
-    "completion": 251
+    "prompt": 1863,
+    "completion": 163
   },
   "tool_order": [
     "get_alarm",
